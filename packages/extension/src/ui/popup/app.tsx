@@ -28,13 +28,18 @@ import {
   USER_SVG,
   CLOCK_SVG,
   WAND_SVG,
-  UP_SVG,
-  DOWN_SVG,
+  SYNC_SVG,
   OPEN_SVG,
   EYE_SVG,
   COPY_SVG,
 } from './icons';
-import type { CopyableField, FillResult, Snapshot, TotpInfo } from '../../shared/messages';
+import type {
+  CopyableField,
+  FillResult,
+  Snapshot,
+  SyncResult,
+  TotpInfo,
+} from '../../shared/messages';
 
 type View = 'locked' | 'list' | 'detail' | 'edit';
 
@@ -47,6 +52,15 @@ const hostOf = (url: string): string => {
     return url;
   }
 };
+
+const syncResultText = (result: SyncResult): string =>
+  result === 'local-changes'
+    ? 'Konflikt: bitte entscheiden'
+    : result === 'cached'
+      ? 'Remote zwischengespeichert'
+      : result === 'unchanged'
+        ? 'Aktuell'
+        : 'Aktualisiert';
 
 // ---------- Kontexte (statt Prop-Gewitter) ----------
 
@@ -79,20 +93,24 @@ function IconButton({
   title,
   action,
   flash = false,
+  busy = false,
   cls = 'icon-btn',
 }: {
   svg: string;
   title: string;
   action: () => unknown;
   flash?: boolean;
+  /** Läuft die Aktion noch, dreht sich das Icon (.icon-btn.busy) und ist gesperrt. */
+  busy?: boolean;
   cls?: string;
 }) {
   const [done, setDone] = useState(false);
   return (
     <button
       type="button"
-      class={cls}
+      class={busy ? `${cls} busy` : cls}
       title={title}
+      disabled={busy}
       onClick={() => {
         // Fehler übernimmt das Toast-/Banner-Handling der aufrufenden View.
         Promise.resolve(action()).then(() => {
@@ -510,52 +528,68 @@ function ListView({
     }
   };
 
-  const push = async (): Promise<void> => {
-    try {
-      const res = await callBackground<{ snapshot: Snapshot }>({ type: 'SYNC_PUSH' });
-      onSnapshot(res.snapshot);
-      notify(sync.conflict ? 'Konflikt erkannt' : 'Hochgeladen');
-    } catch (e) {
-      notify(errorText(e));
-    }
-  };
+  const busyRef = useRef(false);
+  const [syncing, setSyncing] = useState(false);
 
-  const pull = async (): Promise<void> => {
+  /**
+   * Abgleich (ADR-005): Poll und Knopf laufen über denselben Pfad, damit nie
+   * zwei Pulls gleichzeitig den Stand tauschen. Der Poll lädt nur, wenn sich
+   * die Remote-rev geändert hat.
+   *
+   * Leere Dep-Liste bewusst: `onSnapshot`/`notify` setzen nur State im Parent,
+   * ein alter Closure-Stand ist funktional identisch.
+   */
+  const runSync = useCallback(async (mode: 'poll' | 'manual'): Promise<void> => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setSyncing(true);
     try {
-      const res = await callBackground<{ result: string; snapshot: Snapshot }>({ type: 'SYNC_PULL' });
-      onSnapshot(res.snapshot);
-      notify(
-        res.result === 'local-changes'
-          ? 'Konflikt: bitte entscheiden'
-          : res.result === 'cached'
-            ? 'Remote zwischengespeichert'
-            : 'Aktualisiert',
-      );
+      const res = await callBackground<{ result: SyncResult; snapshot: Snapshot }>({
+        type: mode === 'poll' ? 'SYNC_POLL' : 'SYNC_NOW',
+      });
+      if (res.result !== 'unchanged') onSnapshot(res.snapshot);
+      if (mode === 'manual' || res.result !== 'unchanged') notify(syncResultText(res.result));
     } catch (e) {
-      notify(errorText(e));
+      if (mode === 'manual') notify(errorText(e));
+    } finally {
+      busyRef.current = false;
+      setSyncing(false);
     }
-  };
+  }, []);
+
+  // Polling: solange die Logins sichtbar sind, alle 5s die rev prüfen. Das
+  // Popup-Dokument stirbt mit dem Schließen — kein Timer läuft im Hintergrund.
+  useEffect(() => {
+    if (!sync.connected) return;
+    const id = window.setInterval(() => void runSync('poll'), 5000);
+    return () => window.clearInterval(id);
+  }, [sync.connected, runSync]);
 
   return (
     <>
       <input type="search" placeholder="Suchen…" value={query} onInput={(e) => onQuery(e.currentTarget.value)} />
       <div class="sync-bar">
-        <span class={`sync-status ${sync.connected ? '' : 'dim'}`}>⟳ {syncStatus}</span>
+        {/* Kein „⟳" im Text: der Reload-Knopf daneben IST das Symbol. */}
+        <span class={`sync-status ${sync.connected ? '' : 'dim'}`}>{syncStatus}</span>
         {sync.conflict && (
           <Banner kind="warn">
-            <strong>Konflikt: Dropbox hat eine neuere Version.</strong>
+            <strong>Konflikt: Dropbox hat eine neuere Version, hier liegen ungespeicherte Änderungen.</strong>
             <button type="button" class="btn" onClick={() => void resolve('pull')}>
               Remote übernehmen
             </button>
-            <button type="button" class="btn primary" onClick={() => void resolve('push')}>
-              Meine Version hochladen
+            <button type="button" class="btn" onClick={() => void resolve('push')}>
+              Meine hochladen
             </button>
           </Banner>
         )}
         {sync.lastError && <Banner kind="danger">{sync.lastError}</Banner>}
         <div class="sync-actions">
-          <IconButton svg={UP_SVG} title="Jetzt hochladen" action={push} />
-          <IconButton svg={DOWN_SVG} title="Von Dropbox laden" action={pull} />
+          <IconButton
+            svg={SYNC_SVG}
+            title="Mit Dropbox abgleichen"
+            busy={syncing}
+            action={() => runSync('manual')}
+          />
           <button type="button" class="icon-btn accent" title="Neuer Eintrag" onClick={onNew}>
             +
           </button>

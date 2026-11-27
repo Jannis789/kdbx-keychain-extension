@@ -95,9 +95,21 @@ kdbxweb sitzt nur hinter dem `DatabasePort`-Interface (packages/core/src/types.t
   Optional später: Freigabe via OS-Keyring (libsecret) als Opt-in.
 
 ### ADR-005 — Sync & Konflikte
-Optimistische Nebenläufigkeit: vor jedem Upload Dropbox-`rev` via
-`files/get_metadata` vergleichen. Fremde `rev` → Konflikt-Dialog (Neu laden /
-Überschreiben), nie stilles Overwrite. rclone-bisync führt ein Konflikt-Log.
+Optimistische Nebenläufigkeit: vor jedem Upload wird die Dropbox-`rev` über
+`files/get_metadata` geprüft. Schreiben passiert sofort nach jeder Mutation —
+es gibt deshalb **keinen Upload-Knopf**: der manuelle Weg ist ein Reload
+(`SYNC_NOW`), der liegengebliebene lokale Änderungen (`dirty`) nachreicht und
+dann den Remote-Stand holt. Ein fremder Stand ist **nur dann** Konflikt, wenn
+eigene Änderungen noch nicht auf Dropbox sind; sonst ist er schlicht die
+neuere Version und wird übernommen (`adoptRemote`, inkl. Neuöffnen der DB aus
+der Session). Nie stilles Overwrite, aber auch nie stilles Verwerfen —
+rclone-bisync führt seinerseits ein Konflikt-Log.
+
+Polling: solange die Login-Liste im Popup sichtbar ist, fragt `SYNC_POLL` alle
+5 s nur die rev ab (`CloudPort.fetchRev`, kein Download) und lädt ausschließlich
+bei Abweichung. Das Popup-Dokument stirbt mit dem Schließen — es läuft kein
+Timer im Hintergrund, und der Download entfällt, solange niemand sonst
+geschrieben hat.
 
 ### ADR-006 — Auto-Fill (Antwort auf Tusks Schwachpunkt)
 Eigener Content-Script-Ansatz statt iframe-Injection:
@@ -159,7 +171,7 @@ imperativer DOM-Code mehr. Ziel ist „mehr HTML als JS-Ausdrücke“:
   Popup ist eine Projektion: Views bekommen Daten als Props, nie via
   DOM-Lesezugriff. Ein gesperrter Tresor überschreibt jede Navigation.
 - **Interaktion = Message.** Jede Nutzeraktion schickt eine RuntimeMessage an
-  den Router (READ_FIELD, SYNC_PUSH, UNLOCK, …) und übernimmt den neuen Snapshot —
+  den Router (READ_FIELD, SYNC_NOW, UNLOCK, …) und übernimmt den neuen Snapshot —
   nie einen direkten DOM-Zweig.
 - **JSX schlägt Helfer.** Bedingte Abschnitte stehen als JSX-Blöcke
   (`{f.url && <Row … />}`), nicht in h()-Ketten; nur wirklich

@@ -137,6 +137,9 @@ class FakeCloud implements CloudPort {
   async fetchLatest(_path: string) {
     return { bytes: this.remoteBytes, rev: this.remoteRev };
   }
+  async fetchRev(_path: string) {
+    return this.remoteRev;
+  }
   async putIfUnchanged(
     _path: string,
     bytes: Uint8Array,
@@ -324,11 +327,13 @@ describe('Vault — Sync (ADR-005)', () => {
     expect(Object.values(decodeState(f.cloud.remoteBytes).entries)).toHaveLength(0);
   });
 
-  it('pull ohne force bewahrt lokale Änderungen (Konflikt-Dialog), force übernimmt', async () => {
+  it('pull bewahrt ungepushte eigene Änderungen (Konflikt), force übernimmt', async () => {
     const cloud = new FakeCloud('r9', FakeDb.serialize('remote', { re: { title: 'Remote Entry' } }));
     const f = makeFixture({ cloud });
     await seedCache(f.local, 's1', { e1: { title: 'Lokal' } }, 'r1');
     await f.vault.unlock(MASTER);
+    f.cloud.failNext = 'network';
+    await f.vault.createEntry({ title: 'Nur lokal' }); // Push scheitert → dirty
 
     const result = await f.vault.pull();
     expect(result).toBe('local-changes');
@@ -338,7 +343,56 @@ describe('Vault — Sync (ADR-005)', () => {
     expect(forced).toBe('synced');
     const titles = (await f.vault.list()).map((e) => e.fields.title);
     expect(titles).toContain('Remote Entry');
-    expect(titles).not.toContain('Lokal');
+    expect(titles).not.toContain('Nur lokal');
+  });
+
+  it('fremder Stand ohne eigene Änderungen ist kein Konflikt, sondern der neue Stand', async () => {
+    const cloud = new FakeCloud('r9', FakeDb.serialize('remote', { re: { title: 'Remote Entry' } }));
+    const f = makeFixture({ cloud });
+    await seedCache(f.local, 's1', { e1: { title: 'Lokal' } }, 'r1');
+    await f.vault.unlock(MASTER);
+
+    expect(await f.vault.pull()).toBe('synced');
+    let snap = await f.vault.snapshot();
+    expect(snap.sync.conflict).toBeNull();
+    expect(snap.sync.dirty).toBe(false);
+    expect((await f.vault.list()).map((e) => e.fields.title)).toEqual(['Remote Entry']);
+
+    // Inhalt identisch, nur die rev hat sich bewegt → bleibt „synced“.
+    f.cloud.remoteRev = 'r10';
+    expect(await f.vault.pull()).toBe('synced');
+    snap = await f.vault.snapshot();
+    expect(snap.sync.rev).toBe('r10');
+  });
+
+  it('pollRemote lädt nur bei geänderter Remote-rev', async () => {
+    const cloud = new FakeCloud('r9', FakeDb.serialize('remote', { re: { title: 'Remote Entry' } }));
+    const f = makeFixture({ cloud });
+    await seedCache(f.local, 's1', { e1: { title: 'Lokal' } }, 'r9');
+    await f.vault.unlock(MASTER);
+
+    expect(await f.vault.pollRemote()).toBe('unchanged');
+    expect((await f.vault.list()).map((e) => e.fields.title)).toEqual(['Lokal']);
+
+    cloud.remoteRev = 'r11';
+    cloud.remoteBytes = FakeDb.serialize('remote2', { re2: { title: 'Frisch' } });
+    expect(await f.vault.pollRemote()).toBe('synced');
+    expect((await f.vault.list()).map((e) => e.fields.title)).toEqual(['Frisch']);
+    expect(await f.vault.pollRemote()).toBe('unchanged');
+  });
+
+  it('syncNow reicht liegengebliebene Änderungen nach und gleicht dann ab', async () => {
+    const f = makeFixture();
+    await seedCache(f.local, 's1', { e1: { title: 'Demo' } });
+    await f.vault.unlock(MASTER);
+    f.cloud.failNext = 'network';
+    await f.vault.createEntry({ title: 'Nur lokal' });
+    expect((await f.vault.snapshot()).sync.dirty).toBe(true);
+
+    expect(await f.vault.syncNow()).toBe('synced');
+    const snap = await f.vault.snapshot();
+    expect(snap.sync.dirty).toBe(false);
+    expect(Object.values(decodeState(f.cloud.remoteBytes).entries).some((e) => e.title === 'Nur lokal')).toBe(true);
   });
 
   it('ohne Token ist der Sync getrennt und push wirft', async () => {

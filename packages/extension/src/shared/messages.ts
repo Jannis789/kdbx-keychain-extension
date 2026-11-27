@@ -19,6 +19,13 @@ export interface SyncInfo {
   conflict: { remoteRev: string } | null;
 }
 
+/**
+ * Ergebnis eines Abgleichs. `unchanged` gibt es nur beim Poll (rev gleich,
+ * nichts geladen); `cached` = nur der Disk-Cache wurde aktualisiert (gesperrt);
+ * `local-changes` = beide Seiten geändert, Konflikt-Entscheidung nötig.
+ */
+export type SyncResult = 'synced' | 'cached' | 'local-changes' | 'unchanged';
+
 export interface Snapshot {
   unlocked: boolean;
   settings: Settings;
@@ -48,8 +55,10 @@ export type RuntimeMessage =
   | { type: 'CREATE_ENTRY'; fields: EntryFields }
   | { type: 'UPDATE_ENTRY'; entryId: string; patch: Partial<EntryFields>; clearTotp?: boolean }
   | { type: 'DELETE_ENTRY'; entryId: string }
-  | { type: 'SYNC_PUSH' }
-  | { type: 'SYNC_PULL'; force?: boolean }
+  /** Manueller Reload: offene lokale Änderungen nachreichen, dann Remote holen. */
+  | { type: 'SYNC_NOW' }
+  /** Poll: prüft nur die Remote-rev und lädt bei Abweichung. */
+  | { type: 'SYNC_POLL' }
   | { type: 'CONFLICT_RESOLVE'; mode: 'push' | 'pull' }
   | { type: 'CONNECT_DROPBOX' }
   | { type: 'SET_REFRESH_TOKEN'; refreshToken: string }

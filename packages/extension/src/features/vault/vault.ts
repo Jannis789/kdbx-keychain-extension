@@ -8,9 +8,10 @@
  * Auf Disk (storage.local) liegt NUR der verschlüsselte KDBX-Cache, nie
  * ein Schlüssel.
  *
- * Sync (ADR-005): nach jeder Mutation sofortiger rev-basierter Push.
- * Fremde rev → Konflikt-Zustand (lokal + remote bytes), nie stilles
- * Überschreiben; Auflösung nur per explizitem Dialog (Popup).
+ * Sync (ADR-005): nach jeder Mutation sofortiger rev-basierter Push; ein
+ * fremder Stand ohne eigene Änderungen ist die neuere Version (kein Konflikt).
+ * Konflikt-Zustand (lokal + remote bytes) nur bei ungepushten Änderungen, nie
+ * stilles Überschreiben; Auflösung per explizitem Dialog (Popup).
  *
  * Diese Klasse ist bewusst browser-frei: Browser-APIs kommen als Ports
  * (KVStore, AlarmScheduler, CloudFactory) herein und sind in Tests fakebar.
@@ -25,7 +26,13 @@ import type {
   UnlockedDatabase,
 } from '@kdbx-keychain/core';
 import { decodeBase64, encodeBase64 } from '../../shared/base64';
-import type { CopyableField, Snapshot, SyncInfo, TotpInfo } from '../../shared/messages';
+import type {
+  CopyableField,
+  Snapshot,
+  SyncInfo,
+  SyncResult,
+  TotpInfo,
+} from '../../shared/messages';
 import type { AlarmScheduler, CloudFactory, KVStore } from './ports';
 import { DEFAULT_SETTINGS, mergeSettings, type Settings } from '@kdbx-keychain/core';
 
@@ -356,6 +363,13 @@ export class Vault {
     this.conflict = { localBytes, remoteBytes, remoteRev };
   }
 
+  /** Aktueller lokaler Stand: offene DB serialisiert, sonst der Disk-Cache. */
+  private async currentBytes(): Promise<Uint8Array | null> {
+    if (this.db) return this.db.serialize();
+    const b64 = (await this.deps.local.get(KEY.cache)) as string | undefined;
+    return typeof b64 === 'string' ? decodeBase64(b64) : null;
+  }
+
   /**
    * Remote-Stand übernehmen: Cache + offene Session. Ohne Session-Creds bleibt
    * der Tresor gesperrt — dann wird nur der Ciphertext aktualisiert.
@@ -434,21 +448,29 @@ export class Vault {
     throw new Error(result.detail ?? 'Dropbox-Netzwerkfehler');
   }
 
-  async pull(force = false): Promise<'synced' | 'cached' | 'local-changes'> {
+  /**
+   * Remote-Stand holen. Ein Konflikt entsteht nur, wenn eigene Änderungen noch
+   * nicht auf Dropbox sind (`dirty`) — sonst ist ein fremder Stand schlicht die
+   * neuere Version und wird übernommen. Genau deshalb gibt es keinen
+   * „hochladen"-Knopf: Schreiben passiert sofort nach jeder Mutation, der
+   * manuelle Weg ist ein Reload.
+   */
+  async pull(force = false): Promise<SyncResult> {
     await this.init();
     const cloud = this.cloud();
     if (!cloud) throw new Error('Nicht mit Dropbox verbunden');
     const latest = await cloud.fetchLatest(this.settings.remotePath);
     this.rev = latest.rev;
     await this.deps.local.set(KEY.rev, latest.rev);
-    if (this.db && !force) {
-      const localBytes = await this.db.serialize();
-      if (!bytesEqual(localBytes, latest.bytes)) {
-        this.setConflict(localBytes, latest.bytes, latest.rev);
-        return 'local-changes';
-      }
+    const local = force ? null : await this.currentBytes();
+    if (local && bytesEqual(local, latest.bytes)) {
       await this.noteSync();
       return 'synced'; // inhaltlich identisch, nur rev aktualisiert
+    }
+    if (local && this.dirty) {
+      // Beide Seiten geändert: nie still überschreiben und nie still verwerfen.
+      this.setConflict(local, latest.bytes, latest.rev);
+      return 'local-changes';
     }
     try {
       await this.adoptRemote(latest.bytes);
@@ -460,6 +482,29 @@ export class Vault {
     }
     await this.noteSync();
     return this.db ? 'synced' : 'cached';
+  }
+
+  /**
+   * Ein Sync-Knopf: liegengebliebene lokale Änderungen nachreichen, dann den
+   * Remote-Stand holen.
+   */
+  async syncNow(): Promise<SyncResult> {
+    await this.init();
+    if (this.dirty && this.db && (await this.push()) === 'conflict') return 'local-changes';
+    return this.pull();
+  }
+
+  /**
+   * Poll fürs Popup: erst die rev holen, nur bei Abweichung laden. Der
+   * Download bleibt also aus, solange niemand anders geschrieben hat.
+   */
+  async pollRemote(): Promise<SyncResult> {
+    await this.init();
+    const cloud = this.cloud();
+    if (!cloud) return 'unchanged';
+    const rev = await cloud.fetchRev(this.settings.remotePath);
+    if (!rev || rev === this.rev) return 'unchanged';
+    return this.pull();
   }
 
   async resolveConflict(mode: 'push' | 'pull'): Promise<void> {

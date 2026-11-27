@@ -172,7 +172,8 @@ export class DropboxCloud implements CloudPort {
     return this.accessToken;
   }
 
-  private async currentRev(path: string): Promise<string> {
+  /** Poll-Basis: nur die rev, kein Inhalt (Port: `CloudPort.fetchRev`). */
+  async fetchRev(path: string): Promise<string> {
     const at = await this.token();
     const res = await this.f()(`${API}files/get_metadata`, {
       method: 'POST',
@@ -227,7 +228,7 @@ export class DropboxCloud implements CloudPort {
       return { ok: true, newRev: meta.rev ?? '' };
     }
     if (res.status === 409) {
-      return { ok: false, reason: 'conflict', currentRev: await this.currentRev(remotePath) };
+      return { ok: false, reason: 'conflict', currentRev: await this.fetchRev(remotePath) };
     }
     return { ok: false, reason: 'network', detail: (await res.text()).slice(0, 200) };
   }

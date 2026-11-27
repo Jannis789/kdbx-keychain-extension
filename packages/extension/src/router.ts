@@ -120,12 +120,12 @@ export function createRouter(vault: Vault): Route {
           await vault.removeEntry(message.entryId);
           return ok({ snapshot: await vault.snapshot() });
         }
-        case 'SYNC_PUSH': {
-          const result = await vault.push();
+        case 'SYNC_NOW': {
+          const result = await vault.syncNow();
           return ok({ result, snapshot: await vault.snapshot() });
         }
-        case 'SYNC_PULL': {
-          const result = await vault.pull(message.force === true);
+        case 'SYNC_POLL': {
+          const result = await vault.pollRemote();
           return ok({ result, snapshot: await vault.snapshot() });
         }
         case 'CONFLICT_RESOLVE': {

@@ -144,6 +144,21 @@ describe('DropboxCloud', () => {
     expect(r).toEqual({ ok: false, reason: 'conflict', currentRev: 'xyz' });
   });
 
+  it('fetchRev holt nur die rev (kein Download) und ist bei Fehlern leer', async () => {
+    const { cloud, calls } = makeCloud([
+      tokenRoute(),
+      { match: 'files/get_metadata', handle: () => jsonRes({ rev: 'rev-9' }) },
+    ]);
+    expect(await cloud.fetchRev('/kdbx/test.kdbx')).toBe('rev-9');
+    expect(calls.some((c) => c.url.includes('files/download'))).toBe(false);
+
+    const broken = makeCloud([
+      tokenRoute(),
+      { match: 'files/get_metadata', handle: () => jsonRes({ error_summary: 'path/not_found/' }, 409) },
+    ]);
+    expect(await broken.cloud.fetchRev('/weg')).toBe('');
+  });
+
   it('abgelaufener Token wird vor dem Call refreshed', async () => {
     let now = 0;
     const { cloud, calls } = makeCloud(
