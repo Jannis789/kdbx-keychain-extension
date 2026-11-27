@@ -45,6 +45,9 @@ type View = 'locked' | 'list' | 'detail' | 'edit';
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+/** Poll-Intervall, solange die Login-Liste sichtbar ist (ADR-005). */
+const POLL_MS = 5000;
+
 const hostOf = (url: string): string => {
   try {
     return new URL(url).host;
@@ -564,12 +567,21 @@ function ListView({
     }
   }, []);
 
-  // Polling: solange die Logins sichtbar sind, alle 5s die rev prüfen. Das
-  // Popup-Dokument stirbt mit dem Schließen — kein Timer läuft im Hintergrund.
+  // Polling: sofort beim Sichtbarwerden, danach alle 5s. Das Popup-Dokument
+  // stirbt mit dem Schließen — es läuft kein Timer im Hintergrund.
   useEffect(() => {
     if (!sync.connected) return;
-    const id = window.setInterval(() => void runSync('poll'), 5000);
-    return () => window.clearInterval(id);
+    const tick = (): void => void runSync('poll');
+    const onVisible = (): void => {
+      if (document.visibilityState === 'visible') tick();
+    };
+    tick(); // Öffnen ist ein Sichtbarwerden: nicht 5s auf den ersten Tick warten
+    const id = window.setInterval(tick, POLL_MS);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [sync.connected, runSync]);
 
   return (
