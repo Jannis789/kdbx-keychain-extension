@@ -16,7 +16,7 @@ import type {
   UnlockOptions,
   UnlockedDatabase,
 } from '@kdbx-keychain/core';
-import { encodeBase64 } from '../../shared/base64';
+import { decodeBase64, encodeBase64 } from '../../shared/base64';
 import type { AlarmScheduler, CloudFactory, KVStore } from './ports';
 import { AUTO_LOCK_ALARM, Vault } from './vault';
 
@@ -397,6 +397,23 @@ describe('Vault — Sync (ADR-005)', () => {
     const snap = await f.vault.snapshot();
     expect(snap.sync.dirty).toBe(false);
     expect(Object.values(decodeState(f.cloud.remoteBytes).entries).some((e) => e.title === 'Nur lokal')).toBe(true);
+  });
+
+  it('unlesbarer Remote-Stand verdrängt den lokalen nicht (Inhalt zuerst, rev zuletzt)', async () => {
+    const cloud = new FakeCloud('r9', new TextEncoder().encode('kein-json'));
+    const f = makeFixture({ cloud });
+    await seedCache(f.local, 's1', { e1: { title: 'Lokal' } }, 'r1');
+    await f.vault.unlock(MASTER);
+
+    expect(await f.vault.pull()).toBe('cached');
+    expect(f.vault.unlocked).toBe(false);
+    expect((await f.vault.snapshot()).sync.lastError).toMatch(/Zugangsdaten/);
+
+    // Cache + rev bleiben der letzte gültige Stand: kein halb übernommener
+    // Remote-Stand, der beim nächsten Push still den Remote überschreiben würde.
+    expect(await f.local.get(K.rev)).toBe('r1');
+    const cached = decodeState(decodeBase64((await f.local.get(K.cache)) as string));
+    expect(Object.values(cached.entries).map((e) => e.title)).toEqual(['Lokal']);
   });
 
   it('ohne Token ist der Sync getrennt und push wirft', async () => {

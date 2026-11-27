@@ -105,6 +105,13 @@ neuere Version und wird übernommen (`adoptRemote`, inkl. Neuöffnen der DB aus
 der Session). Nie stilles Overwrite, aber auch nie stilles Verwerfen —
 rclone-bisync führt seinerseits ein Konflikt-Log.
 
+Übernehmen ist *lazy und atomar*: geladen wird zuerst, geöffnet wird vor dem
+Ersetzen, gespeichert wird **Inhalt zuerst, rev zuletzt**. Ein Abbruch (Netz
+weg, fremdes Master-Passwort) lässt Cache + rev auf dem letzten gültigen Stand;
+erst ein vollständig geladener und geöffneter Stand ersetzt beides. Andersherum
+stünde eine neue rev neben altem Inhalt — und der nächste Push würde den
+Remote-Stand still mit veraltetem Inhalt überschreiben.
+
 Polling: solange die Login-Liste im Popup sichtbar ist, fragt `SYNC_POLL` alle
 5 s nur die rev ab (`CloudPort.fetchRev`, kein Download) und lädt ausschließlich
 bei Abweichung. Das Popup-Dokument stirbt mit dem Schließen — es läuft kein

@@ -209,9 +209,10 @@ export class Vault {
       }
       const latest = await cloud.fetchLatest(this.settings.remotePath);
       b64 = encodeBase64(latest.bytes);
-      this.rev = latest.rev;
-      await this.deps.local.set(KEY.rev, latest.rev);
+      // Inhalt zuerst, rev zuletzt (Abbruch dazwischen = kein Halbzustand).
       await this.deps.local.set(KEY.cache, b64);
+      await this.deps.local.set(KEY.rev, latest.rev);
+      this.rev = latest.rev;
     }
     const stored: StoredCreds = {};
     if (password) stored.password = password;
@@ -376,16 +377,32 @@ export class Vault {
   }
 
   /**
-   * Remote-Stand übernehmen: Cache + offene Session. Ohne Session-Creds bleibt
-   * der Tresor gesperrt — dann wird nur der Ciphertext aktualisiert.
+   * Lokalen Spiegel des Remote-Stands schreiben. Reihenfolge ist Absicht:
+   * **Inhalt zuerst, rev zuletzt.** Bricht die Verbindung dazwischen ab, steht
+   * die rev noch auf dem alten Stand — der nächste Push läuft dann in einen
+   * sichtbaren Konflikt, statt den Remote-Stand still mit veraltetem Inhalt zu
+   * überschreiben. Umgekehrt (rev früh) wäre der Abbruch ein Datenverlust.
    */
-  private async adoptRemote(bytes: Uint8Array): Promise<void> {
-    const b64 = encodeBase64(bytes);
-    await this.deps.local.set(KEY.cache, b64);
+  private async storeRemoteMirror(bytes: Uint8Array, rev: string): Promise<void> {
+    await this.deps.local.set(KEY.cache, encodeBase64(bytes));
+    await this.deps.local.set(KEY.rev, rev);
+    this.rev = rev;
+  }
+
+  /**
+   * Remote-Stand übernehmen: erst öffnen, dann ersetzen. Was sich nicht öffnen
+   * lässt (Abbruch, fremdes Master-Passwort), verdrängt den lokalen Stand
+   * nicht — der Aufrufer sperrt und meldet, gespeichert bleibt der letzte
+   * gültige Stand. Ohne Session-Creds bleibt der Tresor gesperrt; dann wird
+   * nur der Ciphertext aktualisiert.
+   */
+  private async adoptRemote(bytes: Uint8Array, rev: string): Promise<void> {
     const stored = (await this.deps.session.get(KEY.creds)) as StoredCreds | undefined;
-    if (!stored) return;
-    this.db = await this.deps.port.open(bytes, toUnlockOptions(stored));
-    await this.deps.session.set(KEY.bytes, b64);
+    const db = stored ? await this.deps.port.open(bytes, toUnlockOptions(stored)) : null;
+    await this.storeRemoteMirror(bytes, rev);
+    if (!db) return;
+    this.db = db;
+    await this.deps.session.set(KEY.bytes, encodeBase64(bytes));
     await this.deps.session.set(KEY.activity, this.now());
   }
 
@@ -428,20 +445,20 @@ export class Vault {
     if (!cloud) throw new Error('Nicht mit Dropbox verbunden');
     const data = bytes ?? (await db.serialize());
     if (!this.rev) {
-      // Unbekannte rev (z. B. erster Push): erst Remote-Stand + rev holen.
+      // Unbekannte rev (z. B. erster Push): erst Remote-Stand holen. Die rev
+      // wird nur übernommen, wenn der Inhalt identisch ist — sonst hielte der
+      // nächste Push den fremden Stand für den eigenen.
       const latest = await cloud.fetchLatest(this.settings.remotePath);
-      this.rev = latest.rev;
-      await this.deps.local.set(KEY.rev, latest.rev);
       if (!bytesEqual(data, latest.bytes)) {
         this.setConflict(data, latest.bytes, latest.rev);
         return 'conflict';
       }
+      this.rev = latest.rev;
+      await this.deps.local.set(KEY.rev, latest.rev);
     }
     const result = await cloud.putIfUnchanged(this.settings.remotePath, data, this.rev);
     if (result.ok) {
-      this.rev = result.newRev;
-      await this.deps.local.set(KEY.rev, result.newRev);
-      await this.deps.local.set(KEY.cache, encodeBase64(data));
+      await this.storeRemoteMirror(data, result.newRev);
       await this.noteSync();
       return 'pushed';
     }
@@ -464,21 +481,25 @@ export class Vault {
     await this.init();
     const cloud = this.cloud();
     if (!cloud) throw new Error('Nicht mit Dropbox verbunden');
+    // Der Download ist der Abbruchpunkt: bis hierher ist lokal nichts angefasst.
     const latest = await cloud.fetchLatest(this.settings.remotePath);
-    this.rev = latest.rev;
-    await this.deps.local.set(KEY.rev, latest.rev);
     const local = force ? null : await this.currentBytes();
     if (local && bytesEqual(local, latest.bytes)) {
+      // Inhalt ist schon der richtige — nur die rev nachziehen.
+      await this.deps.local.set(KEY.rev, latest.rev);
+      this.rev = latest.rev;
       await this.noteSync();
-      return 'synced'; // inhaltlich identisch, nur rev aktualisiert
+      return 'synced';
     }
     if (local && this.dirty) {
       // Beide Seiten geändert: nie still überschreiben und nie still verwerfen.
+      // Die rev bleibt die eigene, sonst hielte der nächste Push den fremden
+      // Stand für den eigenen.
       this.setConflict(local, latest.bytes, latest.rev);
       return 'local-changes';
     }
     try {
-      await this.adoptRemote(latest.bytes);
+      await this.adoptRemote(latest.bytes, latest.rev);
     } catch (e) {
       // Remote hat anderes Master-Passwort → hart sperren, Klartext-Raten nie.
       await this.lock();
@@ -536,13 +557,10 @@ export class Vault {
         }
         throw new Error(result.detail ?? 'Dropbox-Netzwerkfehler');
       }
-      this.rev = result.newRev;
-      await this.deps.local.set(KEY.rev, result.newRev);
-      await this.deps.local.set(KEY.cache, encodeBase64(conflict.localBytes));
+      // Hochgeladen: lokal ist der Stand jetzt der Remote-Stand (Inhalt zuerst).
+      await this.storeRemoteMirror(conflict.localBytes, result.newRev);
     } else {
-      await this.adoptRemote(conflict.remoteBytes);
-      this.rev = conflict.remoteRev;
-      await this.deps.local.set(KEY.rev, conflict.remoteRev);
+      await this.adoptRemote(conflict.remoteBytes, conflict.remoteRev);
     }
     this.conflict = null;
     await this.noteSync();
