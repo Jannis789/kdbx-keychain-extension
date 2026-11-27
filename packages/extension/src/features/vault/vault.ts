@@ -97,6 +97,11 @@ export class Vault {
   private settings: Settings = DEFAULT_SETTINGS;
   private rev = '';
   private refreshToken = '';
+  /**
+   * Letzte Bestätigung, dass der lokale Stand der Remote-Stand ist. Ein Poll
+   * mit unveränderter rev zählt mit — aber nur im RAM, damit das 5s-Polling
+   * nicht alle 5 Sekunden auf die Platte schreibt.
+   */
   private lastSyncAt: number | null = null;
   private lastError: string | null = null;
   /** Lokaler Stand ≠ letzter von Dropbox bestätigter Stand (persistiert). */
@@ -503,7 +508,11 @@ export class Vault {
     const cloud = this.cloud();
     if (!cloud) return 'unchanged';
     const rev = await cloud.fetchRev(this.settings.remotePath);
-    if (!rev || rev === this.rev) return 'unchanged';
+    if (!rev) return 'unchanged'; // rev nicht lesbar → keine Bestätigung
+    if (rev === this.rev) {
+      this.lastSyncAt = this.now();
+      return 'unchanged';
+    }
     return this.pull();
   }
 

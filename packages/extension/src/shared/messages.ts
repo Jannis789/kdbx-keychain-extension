@@ -13,6 +13,7 @@ export interface SyncInfo {
   rev: string;
   /** Lokale Mutationen, die noch nicht auf Dropbox sind. */
   dirty: boolean;
+  /** Zeitpunkt der letzten Bestätigung „Stand ist der Remote-Stand" (Poll zählt mit). */
   lastSyncAt: number | null;
   lastError: string | null;
   /** ADR-005: Konflikt nie still lösen — Dialog im Popup. */

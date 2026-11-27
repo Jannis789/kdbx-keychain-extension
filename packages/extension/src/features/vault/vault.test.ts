@@ -373,6 +373,10 @@ describe('Vault — Sync (ADR-005)', () => {
 
     expect(await f.vault.pollRemote()).toBe('unchanged');
     expect((await f.vault.list()).map((e) => e.fields.title)).toEqual(['Lokal']);
+    // Ein Poll mit unveränderter rev bestätigt den Stand → Zeitstempel wandert.
+    f.setTime(5_000);
+    expect(await f.vault.pollRemote()).toBe('unchanged');
+    expect((await f.vault.snapshot()).sync.lastSyncAt).toBe(5_000);
 
     cloud.remoteRev = 'r11';
     cloud.remoteBytes = FakeDb.serialize('remote2', { re2: { title: 'Frisch' } });

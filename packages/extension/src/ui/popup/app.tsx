@@ -508,15 +508,20 @@ function ListView({
 
   const totp = useTotpCodes(visible.filter((e) => e.fields.totp).map((e) => e.id));
 
+  // Zeitstempel der letzten Bestätigung. Der Poll setzt ihn im RAM — eigener
+  // State statt Snapshot, damit nicht alle 5s die ganze Liste nachlädt.
+  const [checkedAt, setCheckedAt] = useState<number | null>(sync.lastSyncAt);
+  useEffect(() => setCheckedAt(sync.lastSyncAt), [sync.lastSyncAt]);
+
+  const clock = (ms: number | null): string =>
+    ms === null ? '—' : new Date(ms).toLocaleTimeString('de-DE', { hour12: false });
   const syncStatus = !sync.connected
     ? 'nicht verbunden'
     : sync.conflict
-      ? 'Konflikt mit Dropbox'
+      ? `Konflikt mit Dropbox · ${clock(checkedAt)}`
       : sync.dirty
-        ? 'lokal geändert — nicht hochgeladen'
-        : sync.rev
-          ? `synchron (rev ${sync.rev.slice(0, 8)}…)`
-          : 'verbunden';
+        ? `lokal geändert · ${clock(checkedAt)}`
+        : `synchron · ${clock(checkedAt)}`;
 
   const resolve = async (mode: 'push' | 'pull'): Promise<void> => {
     try {
@@ -547,6 +552,8 @@ function ListView({
       const res = await callBackground<{ result: SyncResult; snapshot: Snapshot }>({
         type: mode === 'poll' ? 'SYNC_POLL' : 'SYNC_NOW',
       });
+      // Auch ohne Änderung: der Zeitstempel „zuletzt geprüft“ gehört aktualisiert.
+      setCheckedAt(res.snapshot.sync.lastSyncAt);
       if (res.result !== 'unchanged') onSnapshot(res.snapshot);
       if (mode === 'manual' || res.result !== 'unchanged') notify(syncResultText(res.result));
     } catch (e) {
