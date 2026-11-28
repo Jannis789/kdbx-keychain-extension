@@ -29,6 +29,7 @@ import type {
 import { decodeBase64, encodeBase64 } from '../../shared/base64';
 import type {
   CopyableField,
+  KeyfileInfo,
   Snapshot,
   SyncInfo,
   SyncResult,
@@ -55,6 +56,17 @@ interface StoredCreds {
   keyFileBase64?: string;
 }
 
+/**
+ * Keyfile-Ablage — **nur** storage.session (ADR-004). `source` ist die Herkunft:
+ * `local` = in den Options gewählte Datei, `dropbox` = einmalig geholter
+ * Remote-Pfad (One-Shot, kein Sync).
+ */
+interface StoredKeyfile {
+  b64: string;
+  name: string;
+  source: 'local' | 'dropbox';
+}
+
 interface ConflictState {
   localBytes: Uint8Array;
   remoteBytes: Uint8Array;
@@ -73,7 +85,13 @@ const KEY = {
   settings: 'kdbx.settings',
   token: 'kdbx.refreshToken',
   dirty: 'kdbx.dirty',
+  keyfile: 'kdbx.keyfile',
 } as const;
+
+/** Dateiname aus einem Dropbox-Pfad (Anzeige im Popup/Options). */
+function fileNameOf(path: string): string {
+  return path.split('/').pop() || path;
+}
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -86,10 +104,10 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 /** Nur gesetzte Felder weitergeben (exactOptionalPropertyTypes): Passwort, Keyfile oder beides. */
-function toUnlockOptions(stored: StoredCreds): UnlockOptions {
+function toUnlockOptions(password?: string, keyfile?: StoredKeyfile): UnlockOptions {
   return {
-    ...(stored.password ? { password: stored.password } : {}),
-    ...(stored.keyFileBase64 ? { keyFileBytes: decodeBase64(stored.keyFileBase64) } : {}),
+    ...(password ? { password } : {}),
+    ...(keyfile ? { keyFileBytes: decodeBase64(keyfile.b64) } : {}),
   };
 }
 
@@ -148,10 +166,14 @@ export class Vault {
     this.dirty = (await this.deps.local.get(KEY.dirty)) === true;
     // Stay-open (ADR-004): SW-Neustart → aus storage.session rekonstruieren.
     const creds = (await this.deps.session.get(KEY.creds)) as StoredCreds | undefined;
+    const keyfile = (await this.deps.session.get(KEY.keyfile)) as StoredKeyfile | undefined;
     const bytes = (await this.deps.session.get(KEY.bytes)) as string | undefined;
     if (creds && bytes) {
       try {
-        this.db = await this.deps.port.open(decodeBase64(bytes), toUnlockOptions(creds));
+        this.db = await this.deps.port.open(
+          decodeBase64(bytes),
+          toUnlockOptions(creds.password, keyfile),
+        );
       } catch {
         await this.clearSession(); // Session passt nicht mehr → sauber sperren
       }
@@ -172,6 +194,7 @@ export class Vault {
     await this.deps.session.remove(KEY.creds);
     await this.deps.session.remove(KEY.bytes);
     await this.deps.session.remove(KEY.activity);
+    await this.deps.session.remove(KEY.keyfile);
   }
 
   // ---------- Snapshot ----------
@@ -182,7 +205,22 @@ export class Vault {
       unlocked: this.db !== null,
       settings: this.settings,
       sync: await this.syncInfo(),
+      keyfile: await this.keyfileInfo(),
     };
+  }
+
+  /**
+   * Was Popup/Options anzeigen: `dropbox` heißt „Pfad ist konfiguriert, die
+   * Bytes kommen erst beim Entsperren", `local` heißt „in dieser Sitzung
+   * gewählt". Auf der Platte liegt in beiden Fällen nichts.
+   */
+  async keyfileInfo(): Promise<KeyfileInfo | null> {
+    await this.init();
+    const stored = (await this.deps.session.get(KEY.keyfile)) as StoredKeyfile | undefined;
+    if (stored) return { name: stored.name, source: stored.source };
+    return this.settings.keyfilePath
+      ? { name: fileNameOf(this.settings.keyfilePath), source: 'dropbox' }
+      : null;
   }
 
   async syncInfo(): Promise<SyncInfo> {
@@ -217,16 +255,57 @@ export class Vault {
     }
     const stored: StoredCreds = {};
     if (password) stored.password = password;
-    if (keyFileBase64) stored.keyFileBase64 = keyFileBase64;
+    const keyfile = keyFileBase64
+      ? ({ b64: keyFileBase64, name: 'manuell gewählt', source: 'local' } satisfies StoredKeyfile)
+      : await this.resolveKeyfile();
     try {
-      this.db = await this.deps.port.open(decodeBase64(b64), toUnlockOptions(stored));
+      this.db = await this.deps.port.open(decodeBase64(b64), toUnlockOptions(password, keyfile ?? undefined));
     } catch (e) {
       throw new Error(`Entsperren fehlgeschlagen — Passwort/Keyfile falsch? (${errText(e)})`);
     }
     await this.deps.session.set(KEY.creds, stored);
+    if (keyfile) await this.deps.session.set(KEY.keyfile, keyfile);
     await this.deps.session.set(KEY.bytes, b64);
     await this.deps.session.set(KEY.activity, this.now());
     await this.scheduleAutoLock();
+  }
+
+  /**
+   * Keyfile für den Unlock besorgen: erst die Session (in den Options gewählt
+   * oder früher geholt), dann genau **einmal** von Dropbox. Kein rev, kein
+   * Push, keine Konflikte — das ist der Unterschied zum KDBX-Sync (ADR-005).
+   */
+  private async resolveKeyfile(): Promise<StoredKeyfile | null> {
+    const cached = (await this.deps.session.get(KEY.keyfile)) as StoredKeyfile | undefined;
+    if (cached) return cached;
+    const path = this.settings.keyfilePath;
+    if (!path) return null;
+    const cloud = this.cloud();
+    if (!cloud) {
+      throw new Error(
+        'Keyfile liegt auf Dropbox, aber keine Verbindung — bitte in den Einstellungen verbinden.',
+      );
+    }
+    const latest = await cloud.fetchLatest(path);
+    const keyfile: StoredKeyfile = {
+      b64: encodeBase64(latest.bytes),
+      name: fileNameOf(path),
+      source: 'dropbox',
+    };
+    await this.deps.session.set(KEY.keyfile, keyfile);
+    return keyfile;
+  }
+
+  /** Options: lokale `.key`-Datei — One-Shot, liegt ausschließlich in der Session. */
+  async setLocalKeyfile(name: string, b64: string): Promise<void> {
+    await this.init();
+    await this.deps.session.set(KEY.keyfile, { b64, name, source: 'local' } satisfies StoredKeyfile);
+    if (this.settings.keyfilePath) await this.setSettings({ keyfilePath: '' });
+  }
+
+  async clearKeyfile(): Promise<void> {
+    await this.init();
+    await this.deps.session.remove(KEY.keyfile);
   }
 
   async lock(): Promise<void> {
@@ -399,7 +478,10 @@ export class Vault {
    */
   private async adoptRemote(bytes: Uint8Array, rev: string): Promise<void> {
     const stored = (await this.deps.session.get(KEY.creds)) as StoredCreds | undefined;
-    const db = stored ? await this.deps.port.open(bytes, toUnlockOptions(stored)) : null;
+    const keyfile = (await this.deps.session.get(KEY.keyfile)) as StoredKeyfile | undefined;
+    const db = stored
+      ? await this.deps.port.open(bytes, toUnlockOptions(stored.password, keyfile))
+      : null;
     await this.storeRemoteMirror(bytes, rev);
     if (!db) return;
     this.db = db;
@@ -573,6 +655,11 @@ export class Vault {
     await this.init();
     const next = mergeSettings(this.settings, patch);
     if (next.remotePath !== this.settings.remotePath) await this.resetSyncLink();
+    // Anderer Keyfile-Pfad = anderer Schlüssel: das gecachte Keyfile ist
+    // ungültig und wird beim nächsten Entsperren neu geholt (one shot).
+    if (next.keyfilePath !== this.settings.keyfilePath) {
+      await this.deps.session.remove(KEY.keyfile);
+    }
     this.settings = next;
     await this.deps.local.set(KEY.settings, this.settings);
     await this.scheduleAutoLock();
@@ -594,12 +681,12 @@ export class Vault {
     await this.deps.local.set(KEY.dirty, false);
   }
 
-  /** Datei-Auswahl in den Options: alle KDBX im App-Scope (nur lesen). */
-  async remoteKdbxFiles(): Promise<RemoteFile[]> {
+  /** Datei-Auswahl in den Options: KDBX/Keyfile im App-Scope (nur lesen). */
+  async remoteFiles(suffixes: readonly string[]): Promise<RemoteFile[]> {
     await this.init();
     const cloud = this.cloud();
     if (!cloud) throw new Error('Nicht mit Dropbox verbunden');
-    return cloud.listKdbxFiles();
+    return cloud.listFiles(suffixes);
   }
 
   async setRefreshToken(token: string): Promise<void> {

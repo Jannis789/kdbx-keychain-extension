@@ -25,3 +25,15 @@ describe('mergeSettings', () => {
     expect(() => mergeSettings(DEFAULT_SETTINGS, { remotePath: '   ' })).toThrow(/Dropbox-Pfad/);
   });
 });
+
+describe('mergeSettings — Keyfile-Pfad', () => {
+  it('leer ist erlaubt (kein Remote-Keyfile), sonst Root-Pflicht', () => {
+    expect(mergeSettings(DEFAULT_SETTINGS, { keyfilePath: '' }).keyfilePath).toBe('');
+    expect(mergeSettings(DEFAULT_SETTINGS, { keyfilePath: '/keys/x.key' }).keyfilePath).toBe('/keys/x.key');
+    expect(() => mergeSettings(DEFAULT_SETTINGS, { keyfilePath: 'keys/x.key' })).toThrow(/Keyfile-Pfad/);
+  });
+
+  it('Default ist leer', () => {
+    expect(DEFAULT_SETTINGS.keyfilePath).toBe('');
+  });
+});

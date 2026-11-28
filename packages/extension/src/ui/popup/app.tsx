@@ -298,6 +298,9 @@ function LockedView({ snapshot, onUnlocked }: { snapshot: Snapshot | null; onUnl
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const pwRef = useRef<HTMLInputElement>(null);
+  /** Keyfile aus den Einstellungen — dann besorgt es das Background (Session/One-Shot). */
+  const configuredKey = snapshot?.keyfile ?? null;
+  const configuredKeyName = configuredKey?.name ?? '';
   // Refs schließen die Race: Enter-zu-schnell wartet aktiv auf den Prefill.
   const prefillDone = useRef<Promise<unknown>>(Promise.resolve());
   const keyRef = useRef<{ b64?: string; error?: string }>({});
@@ -307,8 +310,13 @@ function LockedView({ snapshot, onUnlocked }: { snapshot: Snapshot | null; onUnl
   }, []);
 
   // ADR-010: Keyfile vorab über den Native-Messaging-Host ziehen (agenix).
-  // Scheitert es, bleibt die manuelle Dateiauswahl der Weg.
+  // Scheitert es, bleibt die manuelle Dateiauswahl der Weg. Ist in den
+  // Einstellungen ein Keyfile hinterlegt, ist der Host nicht gefragt.
   useEffect(() => {
+    if (configuredKeyName) {
+      prefillDone.current = Promise.resolve();
+      return;
+    }
     prefillDone.current = callBackground<{
       b64?: string;
       name?: string;
@@ -333,7 +341,7 @@ function LockedView({ snapshot, onUnlocked }: { snapshot: Snapshot | null; onUnl
         keyRef.current = { error: errorText(e) };
         setPrefill({ status: 'error', error: errorText(e) });
       });
-  }, []);
+  }, [configuredKeyName]);
 
   const unlock = async (): Promise<void> => {
     setError(null);
@@ -342,7 +350,7 @@ function LockedView({ snapshot, onUnlocked }: { snapshot: Snapshot | null; onUnl
     try {
       if (file) {
         keyFileBase64 = file.b64;
-      } else {
+      } else if (!configuredKeyName) {
         await prefillDone.current;
         if (keyRef.current.b64) keyFileBase64 = keyRef.current.b64;
       }
@@ -380,11 +388,20 @@ function LockedView({ snapshot, onUnlocked }: { snapshot: Snapshot | null; onUnl
   const vaultName = vaultPath.split('/').pop() || 'export.kdbx';
   const keyDisplay = file
     ? { name: file.name, cls: 'file-name', title: undefined }
-    : prefill.status === 'ok'
-      ? { name: prefill.name, cls: 'file-name', title: prefill.path }
-      : prefill.status === 'error'
-        ? { name: 'nicht verfügbar', cls: 'file-name key-status-err', title: prefill.error }
-        : { name: 'keine .key-Datei', cls: 'file-name dim', title: undefined };
+    : configuredKey
+      ? {
+          name: configuredKey.name,
+          cls: 'file-name',
+          title:
+            configuredKey.source === 'dropbox'
+              ? 'wird beim Entsperren einmal von Dropbox geholt'
+              : 'in dieser Browser-Sitzung gewählt',
+        }
+      : prefill.status === 'ok'
+        ? { name: prefill.name, cls: 'file-name', title: prefill.path }
+        : prefill.status === 'error'
+          ? { name: 'nicht verfügbar', cls: 'file-name key-status-err', title: prefill.error }
+          : { name: 'keine .key-Datei', cls: 'file-name dim', title: undefined };
 
   return (
     <div class="card unlock-card">

@@ -222,8 +222,9 @@ export class DropboxCloud implements CloudPort {
    * paginiert mit Deckel (`has_more` → continue), damit ein volles Dropbox-Konto
    * die Options-Seite nicht blockiert.
    */
-  async listKdbxFiles(): Promise<RemoteFile[]> {
+  async listFiles(suffixes: readonly string[]): Promise<RemoteFile[]> {
     const at = await this.token();
+    const needles = suffixes.map((s) => s.toLowerCase());
     const found: RemoteFile[] = [];
     const post = async (endpoint: string, body: unknown): Promise<ListFolderResponse> => {
       const res = await this.f()(`${API}files/${endpoint}`, {
@@ -238,7 +239,9 @@ export class DropboxCloud implements CloudPort {
     };
     const take = (entries: ListFolderResponse['entries']): void => {
       for (const e of entries) {
-        if (e['.tag'] !== 'file' || !e.name.toLowerCase().endsWith('.kdbx')) continue;
+        if (e['.tag'] !== 'file') continue;
+        const name = e.name.toLowerCase();
+        if (!needles.some((n) => name.endsWith(n))) continue;
         if (!e.path_lower) continue; // Dropbox liefert ihn immer; ohne ihn kein Eintrag
         found.push({
           path: e.path_lower,

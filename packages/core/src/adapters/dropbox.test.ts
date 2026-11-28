@@ -169,7 +169,7 @@ describe('DropboxCloud', () => {
     expect(r).toEqual({ ok: false, reason: 'conflict', currentRev: 'xyz' });
   });
 
-  it('listKdbxFiles filtert .kdbx und folgt has_more', async () => {
+  it('listFiles filtert nach Endung und folgt has_more', async () => {
     const { cloud, calls } = makeCloud([
       tokenRoute(),
       // Reihenfolge zählt: '/continue' enthält auch 'files/list_folder'.
@@ -207,7 +207,7 @@ describe('DropboxCloud', () => {
           }),
       },
     ]);
-    const files = await cloud.listKdbxFiles();
+    const files = await cloud.listFiles(['.kdbx']);
     expect(files.map((f) => f.path)).toEqual(['/apps/kdbx/archiv/alt.kdbx', '/apps/kdbx/export.kdbx']);
     expect(files.find((f) => f.name === 'export.kdbx')?.bytes).toBe(2048);
     expect(calls.some((c) => c.url.includes('list_folder/continue'))).toBe(true);

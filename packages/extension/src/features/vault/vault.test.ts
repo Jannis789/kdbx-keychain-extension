@@ -120,10 +120,20 @@ class FakeDb implements UnlockedDatabase {
 }
 
 class FakePort implements DatabasePort {
-  constructor(private readonly master: string) {}
+  constructor(
+    private readonly master: string,
+    private readonly keyfile?: Uint8Array,
+  ) {}
   async open(bytes: Uint8Array, credentials: UnlockOptions): Promise<UnlockedDatabase> {
     if (credentials.password !== this.master) throw new Error('InvalidKey');
-    if (credentials.keyFileBytes) throw new Error('InvalidKey'); // Fake nutzt nur Passwort
+    // Keyfile-DBs: nur mit genau diesen Bytes (ADR-003)
+    const got = credentials.keyFileBytes;
+    if (this.keyfile) {
+      if (!got || got.length !== this.keyfile.length) throw new Error('InvalidKey');
+      if (got.some((b, i) => b !== this.keyfile![i])) throw new Error('InvalidKey');
+    } else if (got) {
+      throw new Error('InvalidKey');
+    }
     const state = JSON.parse(new TextDecoder().decode(bytes)) as FakeDbState;
     return new FakeDb(state);
   }
@@ -132,18 +142,26 @@ class FakePort implements DatabasePort {
 class FakeCloud implements CloudPort {
   seq = 10;
   failNext: 'network' | null = null;
+  /** Pfad → Keyfile-Bytes (One-Shot-Downloads zählen mit). */
+  keyfiles: Record<string, Uint8Array> = {};
+  downloads: string[] = [];
   constructor(
     public remoteRev: string,
     public remoteBytes: Uint8Array,
   ) {}
-  async fetchLatest(_path: string) {
+  async fetchLatest(path: string) {
+    const keyfile = this.keyfiles[path];
+    if (keyfile) {
+      this.downloads.push(path);
+      return { bytes: keyfile, rev: 'key-rev' };
+    }
     return { bytes: this.remoteBytes, rev: this.remoteRev };
   }
   async fetchRev(_path: string) {
     return this.remoteRev;
   }
   files: RemoteFile[] = [];
-  async listKdbxFiles(): Promise<RemoteFile[]> {
+  async listFiles(_suffixes: readonly string[]): Promise<RemoteFile[]> {
     return this.files;
   }
   async putIfUnchanged(
@@ -166,14 +184,20 @@ class FakeCloud implements CloudPort {
 
 // ---------- Fixture ----------
 
-function makeFixture(opts: { cloud?: FakeCloud } = {}) {
+function makeFixture(opts: { cloud?: FakeCloud; keyfile?: Uint8Array } = {}) {
   const session = memKV();
   const local = memKV();
   const alarms = new FakeAlarms();
   const cloud = opts.cloud ?? new FakeCloud('r1', FakeDb.serialize('unused', {}));
   const factory: CloudFactory = () => cloud;
   let t = 1_000;
-  const deps = { session, local, alarms, port: new FakePort(MASTER), cloudFactory: factory };
+  const deps = {
+    session,
+    local,
+    alarms,
+    port: new FakePort(MASTER, opts.keyfile),
+    cloudFactory: factory,
+  };
   // Refresh-Token vorab setzen, damit der Sync-Pfad mitläuft (Tests ohne
   // Dropbox-Fokus können ihn via disconnect() entfernen).
   void local.set(K.token, 'tok');
@@ -526,5 +550,59 @@ describe('Vault — Felder & CRUD', () => {
     expect(await f.vault.totpNow('e1')).not.toBeNull();
     await f.vault.updateEntry('e1', { title: 'Demo' }, true);
     expect(await f.vault.totpNow('e1')).toBeNull();
+  });
+});
+
+describe('Vault — Keyfile (One-Shot, kein Sync)', () => {
+  const KEY_BYTES = Uint8Array.from({ length: 32 }, (_, i) => (i * 7 + 1) % 256);
+
+  it('lokale .key-Datei aus den Options: nur Session, kein Download, kein Sync', async () => {
+    const f = makeFixture({ keyfile: KEY_BYTES });
+    await seedCache(f.local, 's1', {});
+    await f.vault.setLocalKeyfile('export.key', encodeBase64(KEY_BYTES));
+
+    expect((await f.vault.snapshot()).keyfile).toEqual({ name: 'export.key', source: 'local' });
+    await f.vault.unlock(MASTER);
+    expect(f.vault.unlocked).toBe(true);
+    expect(f.local.dump().has('kdbx.keyfile')).toBe(false);
+    expect(f.cloud.downloads).toEqual([]);
+  });
+
+  it('Keyfile-Pfad: ein Download beim Entsperren, danach aus der Session', async () => {
+    const f = makeFixture({ keyfile: KEY_BYTES });
+    f.cloud.keyfiles['/keys/export.key'] = KEY_BYTES;
+    await seedCache(f.local, 's1', {});
+    await f.vault.setSettings({ keyfilePath: '/keys/export.key' });
+    expect((await f.vault.snapshot()).keyfile).toEqual({ name: 'export.key', source: 'dropbox' });
+
+    await f.vault.unlock(MASTER);
+    expect(f.vault.unlocked).toBe(true);
+    expect(f.cloud.downloads).toEqual(['/keys/export.key']);
+
+    // Lock räumt die Session — der nächste Unlock holt wieder genau einmal.
+    await f.vault.lock();
+    await f.vault.unlock(MASTER);
+    expect(f.cloud.downloads).toEqual(['/keys/export.key', '/keys/export.key']);
+  });
+
+  it('Keyfile-Pfad ohne Verbindung: klare Meldung statt InvalidKey', async () => {
+    const f = makeFixture({ keyfile: KEY_BYTES });
+    f.cloud.keyfiles['/keys/export.key'] = KEY_BYTES;
+    await seedCache(f.local, 's1', {});
+    await f.vault.setSettings({ keyfilePath: '/keys/export.key' });
+    await f.vault.disconnect();
+    await expect(f.vault.unlock(MASTER)).rejects.toThrow(/Keyfile liegt auf Dropbox/);
+  });
+
+  it('anderer Keyfile-Pfad verwirft das gecachte Keyfile', async () => {
+    const f = makeFixture({ keyfile: KEY_BYTES });
+    f.cloud.keyfiles['/keys/a.key'] = KEY_BYTES;
+    await seedCache(f.local, 's1', {});
+    await f.vault.setSettings({ keyfilePath: '/keys/a.key' });
+    await f.vault.unlock(MASTER);
+    expect((await f.vault.snapshot()).keyfile).toEqual({ name: 'a.key', source: 'dropbox' });
+
+    await f.vault.setSettings({ keyfilePath: '/keys/b.key' });
+    expect((await f.vault.snapshot()).keyfile).toEqual({ name: 'b.key', source: 'dropbox' });
   });
 });

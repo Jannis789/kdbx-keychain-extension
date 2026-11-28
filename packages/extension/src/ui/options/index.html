@@ -7,14 +7,23 @@
     <style>
       body { width: 620px; margin: 0 auto; padding: 24px 20px 60px; }
       main { gap: 14px; }
-      .grid { display: grid; grid-template-columns: 200px 1fr; gap: 10px 14px; align-items: center; }
+      .grid { display: grid; grid-template-columns: 170px 1fr; gap: 10px 14px; align-items: center; }
       .grid label { margin: 0; }
       .status-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-      .note { font-size: 11.5px; color: var(--fg-dim); margin: 4px 0 0; }
+      /* Eingaben in einer Zeile wachsen, statt die Reihe umbrechen zu lassen. */
+      .status-row input[type='text'] { flex: 1; width: auto; min-width: 140px; }
+      .note { font-size: 11.5px; color: var(--fg-dim); margin: 6px 0 0; }
+      .note.ok { color: var(--ok); }
       .redirect { font-family: ui-monospace, monospace; font-size: 11px; user-select: all; }
       .picker { display: flex; gap: 6px; align-items: center; }
       .picker select { flex: 1; min-width: 0; }
       h3 { font-size: 12.5px; margin: 14px 0 6px; color: var(--fg-dim); text-transform: uppercase; letter-spacing: 0.4px; }
+      /* Progressive Disclosure: der Alltag steht oben, der Rest klappt auf. */
+      details { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 8px; }
+      summary { cursor: pointer; font-size: 11.5px; color: var(--fg-dim); user-select: none; }
+      summary:hover { color: var(--fg); }
+      details[open] summary { color: var(--fg); }
+      details .grid, details > .status-row, details > .note, details > button, details > textarea { margin-top: 10px; }
     </style>
   </head>
   <body>
@@ -26,61 +35,58 @@
         <h2>Dropbox</h2>
         <div class="status-row">
           <span id="dropbox-status" class="chip dim-chip">prüfe…</span>
-          <button id="btn-connect" class="btn primary small">Mit Dropbox verbinden (PKCE)</button>
-          <button id="btn-disconnect" class="btn small danger">Trennen</button>
+          <button id="btn-connect" class="btn primary small">Verbinden</button>
+          <button id="btn-disconnect" class="btn small danger" hidden>Trennen</button>
         </div>
-        <p class="note">
-          Redirect-URI — exakt so (inkl. Schrägstrich am Ende) in der
-          <a href="https://www.dropbox.com/developers/apps" target="_blank">Dropbox-App-Konsole</a>
-          unter „OAuth 2 → Redirect URIs" eintragen:
-          <span id="redirect-uri" class="redirect"></span>
-          <button id="btn-copy-uri" class="btn small">Kopieren</button>
-          <br />
-          Firefox bildet die URI aus der <em>Profil-UUID</em> der Extension
-          (<code>…extensions.allizom.org</code>) — ein neues Profil ergibt eine neue
-          URI. Chrome nutzt die im Manifest gepinnte ID
-          (<code>…chromiumapp.org</code>), die bleibt stabil.
-        </p>
-        <h3>Ohne Redirect-URI — Code einfügen (empfohlen für Firefox)</h3>
-        <div class="status-row">
-          <button id="btn-code-start" class="btn primary small">1. Code anfordern</button>
-          <input id="auth-code" type="text" autocomplete="off" placeholder="Code von dropbox.com einfügen" />
-          <button id="btn-code-finish" class="btn small">2. Übernehmen</button>
-        </div>
-        <p class="note">
-          Dropbox zeigt den Code nach der Freigabe direkt auf dropbox.com an
-          (kein Redirect-URI-Eintrag in der App-Konsole nötig — der Code-Flow
-          erlaubt das Weglassen).
-        </p>
+        <p class="note">Eine Verbindung reicht für alles: KDBX-Abgleich und Keyfile.</p>
 
-        <h3>Alternativ: Refresh-Token importieren</h3>
-        <div class="field">
+        <details>
+          <summary>Manuell verbinden — Code, Redirect-URI, App-Zugang</summary>
+          <h3>Code einfügen (ohne Redirect-URI, empfohlen für Firefox)</h3>
+          <div class="status-row">
+            <button id="btn-code-start" class="btn small">1. Code anfordern</button>
+            <input id="auth-code" type="text" autocomplete="off" placeholder="Code von dropbox.com" />
+            <button id="btn-code-finish" class="btn small">2. Übernehmen</button>
+          </div>
+          <p class="note">
+            Dropbox zeigt den Code nach der Freigabe direkt an — kein Eintrag in der
+            App-Konsole nötig.
+          </p>
+
+          <h3>Redirect-URI (nur für den normalen Login)</h3>
+          <div class="status-row">
+            <span id="redirect-uri" class="redirect"></span>
+            <button id="btn-copy-uri" class="btn small">Kopieren</button>
+          </div>
+          <p class="note">
+            Exakt so (inkl. Schrägstrich am Ende) in der
+            <a href="https://www.dropbox.com/developers/apps" target="_blank">Dropbox-App-Konsole</a>
+            unter „OAuth 2 → Redirect URIs" eintragen. Firefox bildet sie aus der
+            Profil-UUID (<code>…extensions.allizom.org</code>) — neues Profil, neue URI.
+          </p>
+
+          <h3>Refresh-Token importieren</h3>
           <textarea id="refresh-token" rows="2" placeholder="refresh_token (z. B. aus rclone.conf [dropbox] token=… JSON)"></textarea>
-        </div>
-        <button id="btn-token" class="btn small">Token übernehmen</button>
+          <button id="btn-token" class="btn small">Token übernehmen</button>
 
-        <h3>App-Credentials (optional — ADR-012)</h3>
-        <div class="grid">
-          <label for="set-appkey">App-Key (client_id)</label>
-          <input id="set-appkey" type="text" autocomplete="off" placeholder="leer = Host-Deploy (managed)" />
-          <label for="set-appsecret">App-Secret (client_secret)</label>
-          <input id="set-appsecret" type="password" autocomplete="off" placeholder="leer = Host-Deploy (managed)" />
-        </div>
-        <button id="btn-app" class="btn small">Credentials übernehmen</button>
-        <p class="note">
-          Liegen nur im lokalen Browser-Speicher — nie im Repo oder Bundle.
-          Priorität: hier gepflegt &gt; Host-Deploy (chrome.storage.managed,
-          nix); einen Build-Standard gibt es seit ADR-012 nicht mehr.
-          Redirect-URIs oben (Chrome <em>und</em> Firefox) gehören in die
-          Dropbox-App-Konsole.
-        </p>
+          <h3>App-Zugang (optional — ADR-012)</h3>
+          <div class="grid">
+            <label for="set-appkey">App-Key (client_id)</label>
+            <input id="set-appkey" type="text" autocomplete="off" placeholder="leer = Host-Deploy (managed)" />
+            <label for="set-appsecret">App-Secret (client_secret)</label>
+            <input id="set-appsecret" type="password" autocomplete="off" placeholder="leer = Host-Deploy (managed)" />
+          </div>
+          <button id="btn-app" class="btn small">Zugang übernehmen</button>
+          <p class="note">
+            Liegen nur im lokalen Browser-Speicher — nie im Repo oder Bundle.
+            Priorität: hier gepflegt &gt; Host-Deploy (chrome.storage.managed, nix).
+          </p>
+        </details>
       </div>
 
       <div class="card">
-        <h2>Tresor</h2>
+        <h2>Dateien</h2>
         <div class="grid">
-          <label for="set-autolock">Auto-Lock nach (Minuten, 0 = nie)</label>
-          <input id="set-autolock" type="number" min="0" max="1440" step="1" />
           <label for="pick-remotepath">KDBX auf Dropbox</label>
           <div class="picker">
             <select id="pick-remotepath">
@@ -88,13 +94,55 @@
             </select>
             <button id="btn-list-files" class="btn small" title="Dateien von Dropbox holen">⟳</button>
           </div>
-          <label for="set-remotepath">… oder Pfad direkt</label>
-          <input id="set-remotepath" type="text" placeholder="/kdbx-keychain/test.kdbx" />
+          <label for="pick-keyfile">Keyfile (.key)</label>
+          <div class="picker">
+            <select id="pick-keyfile">
+              <option value="">— kein Keyfile —</option>
+            </select>
+            <button id="btn-list-keys" class="btn small" title="Keyfiles von Dropbox holen">⟳</button>
+          </div>
         </div>
-        <p class="note">Stay-open (ADR-004): Der Schlüssel liegt nur im RAM (storage.session) — nach Browser-Neustart einmal entsperren.</p>
-        <div style="margin-top: 10px">
-          <button id="btn-save" class="btn primary">Speichern</button>
+        <p class="note">
+          Die KDBX wird abgeglichen: Änderungen gehen sofort zu Dropbox, ein fremder
+          Stand wird übernommen, sobald die Liste sichtbar wird.
+        </p>
+        <p id="keyfile-state" class="note">Keyfile: —</p>
+        <p class="note">
+          Das Keyfile ist <em>one shot</em>: einmal geholt, nur im RAM
+          (storage.session) — kein Abgleich, keine rev, nichts auf der Platte.
+        </p>
+
+        <details>
+          <summary>Pfade direkt eingeben / lokale .key-Datei</summary>
+          <div class="grid">
+            <label for="set-remotepath">KDBX-Pfad</label>
+            <input id="set-remotepath" type="text" placeholder="/kdbx-keychain/test.kdbx" />
+            <label for="set-keyfilepath">Keyfile-Pfad</label>
+            <input id="set-keyfilepath" type="text" placeholder="/kdbx-keychain/export.key" />
+            <label for="pick-localkey">lokale .key</label>
+            <div class="picker">
+              <input id="pick-localkey" type="file" accept=".key,.keyx" class="file-input" />
+              <button id="btn-localkey" class="btn small">Datei wählen …</button>
+              <button id="btn-clear-keyfile" class="btn small">ohne Keyfile</button>
+            </div>
+          </div>
+          <p class="note">
+            Eine lokale Datei gilt für diese Browser-Sitzung und überstimmt den
+            Dropbox-Pfad — ohne Upload, ohne Sync.
+          </p>
+        </details>
+      </div>
+
+      <div class="card">
+        <h2>Sicherheit</h2>
+        <div class="grid">
+          <label for="set-autolock">Auto-Lock (Minuten)</label>
+          <input id="set-autolock" type="number" min="0" max="1440" step="1" />
         </div>
+        <p class="note">
+          0 = nie. Stay-open (ADR-004): Der Schlüssel liegt nur im RAM (storage.session) —
+          nach Browser-Neustart einmal entsperren.
+        </p>
       </div>
 
       <div id="toast" class="toast" hidden></div>

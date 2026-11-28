@@ -193,7 +193,15 @@ export function createRouter(vault: Vault): Route {
           return ok({ snapshot: await vault.snapshot() });
         }
         case 'LIST_REMOTE_FILES': {
-          return ok({ files: await vault.remoteKdbxFiles() });
+          return ok({ files: await vault.remoteFiles(message.suffixes ?? ['.kdbx']) });
+        }
+        case 'SET_KEYFILE_LOCAL': {
+          await vault.setLocalKeyfile(message.name, message.b64);
+          return ok({ snapshot: await vault.snapshot() });
+        }
+        case 'CLEAR_KEYFILE': {
+          await vault.clearKeyfile();
+          return ok({ snapshot: await vault.snapshot() });
         }
         case 'GET_DROPBOX_APP': {
           const cfg = dropboxAppConfig();

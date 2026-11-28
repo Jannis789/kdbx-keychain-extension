@@ -8,7 +8,7 @@ export type CloudPutResult =
   | { ok: false; reason: 'conflict'; currentRev: string }
   | { ok: false; reason: 'network'; detail?: string };
 
-/** Eintrag aus `listKdbxFiles` — nur was die Datei-Auswahl braucht. */
+/** Eintrag aus `listFiles` — nur was die Datei-Auswahl braucht. */
 export interface RemoteFile {
   path: string;
   name: string;
@@ -19,8 +19,11 @@ export interface RemoteFile {
 
 export interface CloudPort {
   fetchLatest(remotePath: string): Promise<{ bytes: Uint8Array; rev: string }>;
-  /** Alle KDBX-Dateien im App-Scope (rekursiv) — Grundlage der Datei-Auswahl. */
-  listKdbxFiles(): Promise<RemoteFile[]>;
+  /**
+   * Dateien im App-Scope (rekursiv), gefiltert über Datei-Endungen —
+   * Grundlage der Auswahl von KDBX (`['.kdbx']`) und Keyfile (`['.key', '.keyx']`).
+   */
+  listFiles(suffixes: readonly string[]): Promise<RemoteFile[]>;
   /**
    * Nur die rev, ohne Download (Dropbox: `files/get_metadata`) — Grundlage
    * fürs Polling. `''` = nicht lesbar; ein Poll ist best-effort und macht aus

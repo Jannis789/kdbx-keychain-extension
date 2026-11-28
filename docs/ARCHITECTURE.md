@@ -124,6 +124,20 @@ bei Abweichung. Das Popup-Dokument stirbt mit dem Schließen — es läuft kein
 Timer im Hintergrund, und der Download entfällt, solange niemand sonst
 geschrieben hat.
 
+**Amendment (2026-11-28) — Options-Seite & Keyfile (one shot).** Die
+Einstellungen folgen der Reihenfolge des Einrichtens: **Dropbox → Dateien →
+Sicherheit**. Alles Seltene (Redirect-URI, Code-Flow, Refresh-Token-Import,
+App-Zugang, freie Pfade, lokale `.key`) steckt in `<details>`; im Alltag stehen
+drei Karten da. Die KDBX wird weiter abgeglichen (oben), das **Keyfile ist
+ausdrücklich kein Sync-Objekt**: `settings.keyfilePath` ist nur ein Zeiger, die
+Bytes werden beim Entsperren **einmal** geholt (`CloudPort.fetchLatest`) und
+liegen danach ausschließlich in `storage.session` — keine rev, kein Push, keine
+Konflikte, nichts auf der Platte. Eine in den Options gewählte lokale `.key`
+überstimmt den Remote-Pfad (und wird nie hochgeladen). Ein Pfadwechsel verwirft
+das gecachte Keyfile, damit der nächste Unlock nicht am alten Schlüssel
+scheitert. Das Popup zeigt über `Snapshot.keyfile` nur Herkunft und Namen
+(`local` | `dropbox`), nie den Inhalt.
+
 ### ADR-006 — Auto-Fill (Antwort auf Tusks Schwachpunkt)
 Eigener Content-Script-Ansatz statt iframe-Injection:
 1. Form-Erkennung: `autocomplete`-Attribute, name/id-Heuristik, Passwort-Feld als Anker.
