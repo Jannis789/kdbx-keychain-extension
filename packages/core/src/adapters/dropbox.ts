@@ -10,7 +10,21 @@
  * und als Konflikt zurückgegeben, nie still überschrieben.
  */
 import { subtle } from '../model/totp';
-import type { CloudPort, CloudPutResult } from '../ports/cloud';
+import type { CloudPort, CloudPutResult, RemoteFile } from '../ports/cloud';
+
+interface ListFolderEntry {
+  '.tag': string;
+  name: string;
+  path_lower?: string;
+  size?: number;
+  server_modified?: string;
+}
+
+interface ListFolderResponse {
+  entries: ListFolderEntry[];
+  cursor?: string;
+  has_more?: boolean;
+}
 
 const TOKEN_URL = 'https://api.dropboxapi.com/oauth2/token';
 const AUTH_URL = 'https://www.dropbox.com/oauth2/authorize';
@@ -199,6 +213,47 @@ export class DropboxCloud implements CloudPort {
     }
     const meta = JSON.parse(res.headers.get('dropbox-api-result') ?? '{}') as { rev?: string };
     return { bytes: new Uint8Array(await res.arrayBuffer()), rev: meta.rev ?? '' };
+  }
+
+  /**
+   * Alle `.kdbx` im App-Scope. Rekursiv, weil niemand seinen Vault-Pfad kennt;
+   * paginiert mit Deckel (`has_more` → continue), damit ein volles Dropbox-Konto
+   * die Options-Seite nicht blockiert.
+   */
+  async listKdbxFiles(): Promise<RemoteFile[]> {
+    const at = await this.token();
+    const found: RemoteFile[] = [];
+    const post = async (endpoint: string, body: unknown): Promise<ListFolderResponse> => {
+      const res = await this.f()(`${API}files/${endpoint}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${at}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        throw new Error(`dropbox list_folder fehlgeschlagen (${res.status}): ${(await res.text()).slice(0, 200)}`);
+      }
+      return (await res.json()) as ListFolderResponse;
+    };
+    const take = (entries: ListFolderResponse['entries']): void => {
+      for (const e of entries) {
+        if (e['.tag'] !== 'file' || !e.name.toLowerCase().endsWith('.kdbx')) continue;
+        if (!e.path_lower) continue; // Dropbox liefert ihn immer; ohne ihn kein Eintrag
+        found.push({
+          path: e.path_lower,
+          name: e.name,
+          bytes: e.size ?? 0,
+          modified: e.server_modified ?? '',
+        });
+      }
+    };
+
+    let page = await post('list_folder', { path: '', recursive: true, limit: 2000 });
+    take(page.entries);
+    for (let i = 0; i < 4 && page.has_more && page.cursor; i++) {
+      page = await post('list_folder/continue', { cursor: page.cursor });
+      take(page.entries);
+    }
+    return found.sort((a, b) => a.path.localeCompare(b.path));
   }
 
   async putIfUnchanged(

@@ -144,6 +144,50 @@ describe('DropboxCloud', () => {
     expect(r).toEqual({ ok: false, reason: 'conflict', currentRev: 'xyz' });
   });
 
+  it('listKdbxFiles filtert .kdbx und folgt has_more', async () => {
+    const { cloud, calls } = makeCloud([
+      tokenRoute(),
+      // Reihenfolge zählt: '/continue' enthält auch 'files/list_folder'.
+      {
+        match: 'files/list_folder/continue',
+        handle: () =>
+          jsonRes({
+            entries: [
+              { '.tag': 'file', name: 'alt.KDBX', path_lower: '/apps/kdbx/archiv/alt.kdbx', size: 4096 },
+            ],
+            has_more: false,
+          }),
+      },
+      {
+        match: 'files/list_folder',
+        handle: () =>
+          jsonRes({
+            entries: [
+              { '.tag': 'file', name: 'export.kdbx', path_lower: '/apps/kdbx/export.kdbx', size: 2048, server_modified: '2026-11-28T10:00:00Z' },
+              { '.tag': 'file', name: 'notizen.txt', path_lower: '/apps/kdbx/notizen.txt', size: 10 },
+              { '.tag': 'folder', name: 'Archiv', path_lower: '/apps/kdbx/archiv' },
+            ],
+            cursor: 'c1',
+            has_more: true,
+          }),
+      },
+      {
+        match: 'files/list_folder/continue',
+        handle: () =>
+          jsonRes({
+            entries: [
+              { '.tag': 'file', name: 'alt.KDBX', path_lower: '/apps/kdbx/archiv/alt.kdbx', size: 4096 },
+            ],
+            has_more: false,
+          }),
+      },
+    ]);
+    const files = await cloud.listKdbxFiles();
+    expect(files.map((f) => f.path)).toEqual(['/apps/kdbx/archiv/alt.kdbx', '/apps/kdbx/export.kdbx']);
+    expect(files.find((f) => f.name === 'export.kdbx')?.bytes).toBe(2048);
+    expect(calls.some((c) => c.url.includes('list_folder/continue'))).toBe(true);
+  });
+
   it('fetchRev holt nur die rev (kein Download) und ist bei Fehlern leer', async () => {
     const { cloud, calls } = makeCloud([
       tokenRoute(),

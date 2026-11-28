@@ -27,11 +27,17 @@ export async function connectDropboxPkce(vault: Vault): Promise<void> {
   const redirect = await new Promise<string | undefined>((resolve, reject) => {
     chrome.identity.launchWebAuthFlow({ url, interactive: true }, (res) => {
       const err = chrome.runtime.lastError;
-      if (err) reject(new Error(err.message));
+      if (err) reject(err.message);
       else resolve(res);
     });
+  }).catch((detail: string) => {
+    throw new Error(`${detail} — Redirect-URI in der Dropbox-Konsole eingetragen? ${redirectUri}`);
   });
-  if (!redirect) throw new Error('OAuth-Fenster ohne Ergebnis geschlossen.');
+  if (!redirect) {
+    throw new Error(
+      `OAuth-Fenster ohne Ergebnis. Dropbox prüft die Redirect-URI exakt — dieser Wert muss in der App-Konsole unter „OAuth 2 → Redirect URIs" stehen: ${redirectUri}`,
+    );
+  }
   const parsed = new URL(redirect);
   const code = parsed.searchParams.get('code');
   if (!code) throw new Error('OAuth abgebrochen — kein Authorization-Code.');

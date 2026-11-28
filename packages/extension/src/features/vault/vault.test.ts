@@ -13,6 +13,7 @@ import type {
   DatabasePort,
   EntryFields,
   KeychainEntry,
+  RemoteFile,
   UnlockOptions,
   UnlockedDatabase,
 } from '@kdbx-keychain/core';
@@ -27,6 +28,7 @@ const K = {
   cache: 'kdbx.cache',
   rev: 'kdbx.rev',
   token: 'kdbx.refreshToken',
+  dirty: 'kdbx.dirty',
 } as const;
 
 // ---------- Fakes ----------
@@ -139,6 +141,10 @@ class FakeCloud implements CloudPort {
   }
   async fetchRev(_path: string) {
     return this.remoteRev;
+  }
+  files: RemoteFile[] = [];
+  async listKdbxFiles(): Promise<RemoteFile[]> {
+    return this.files;
   }
   async putIfUnchanged(
     _path: string,
@@ -414,6 +420,29 @@ describe('Vault — Sync (ADR-005)', () => {
     expect(await f.local.get(K.rev)).toBe('r1');
     const cached = decodeState(decodeBase64((await f.local.get(K.cache)) as string));
     expect(Object.values(cached.entries).map((e) => e.title)).toEqual(['Lokal']);
+  });
+
+  it('Dateiwechsel setzt rev/dirty zurück und der nächste Abgleich übernimmt die neue Datei', async () => {
+    const cloud = new FakeCloud('r9', FakeDb.serialize('remote', { re: { title: 'Andere Datei' } }));
+    const f = makeFixture({ cloud });
+    await seedCache(f.local, 's1', { e1: { title: 'Alt' } }, 'r1');
+    await f.vault.unlock(MASTER);
+    f.cloud.failNext = 'network';
+    await f.vault.createEntry({ title: 'Nur lokal' }); // dirty=true, Push scheitert
+    expect((await f.vault.snapshot()).sync.dirty).toBe(true);
+
+    await f.vault.setSettings({ remotePath: '/kdbx/andere.kdbx' });
+    let snap = await f.vault.snapshot();
+    expect(snap.sync.rev).toBe('');
+    expect(snap.sync.dirty).toBe(false);
+    expect(await f.local.get(K.rev)).toBeUndefined();
+    expect(await f.local.get(K.dirty)).toBe(false);
+
+    // Der nächste Abgleich holt die gewählte Datei — nichts wird gepusht.
+    expect(await f.vault.syncNow()).toBe('synced');
+    snap = await f.vault.snapshot();
+    expect(snap.sync.rev).toBe('r9');
+    expect((await f.vault.list()).map((e) => e.fields.title)).toEqual(['Andere Datei']);
   });
 
   it('ohne Token ist der Sync getrennt und push wirft', async () => {

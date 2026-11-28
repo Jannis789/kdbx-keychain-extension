@@ -22,6 +22,7 @@ import type {
   EntryFields,
   EntryPatch,
   KeychainEntry,
+  RemoteFile,
   UnlockOptions,
   UnlockedDatabase,
 } from '@kdbx-keychain/core';
@@ -570,10 +571,35 @@ export class Vault {
 
   async setSettings(patch: Partial<Settings>): Promise<Settings> {
     await this.init();
-    this.settings = mergeSettings(this.settings, patch);
+    const next = mergeSettings(this.settings, patch);
+    if (next.remotePath !== this.settings.remotePath) await this.resetSyncLink();
+    this.settings = next;
     await this.deps.local.set(KEY.settings, this.settings);
     await this.scheduleAutoLock();
     return this.settings;
+  }
+
+  /**
+   * Andere Datei = anderer Sync-Stand: rev, dirty und Zeitstempel gehören zur
+   * alten Datei und müssen weg, sonst hielte der nächste Push den alten Tresor
+   * für den Stand der neuen Datei und überschriebe sie. Übernommen wird die
+   * gewählte Datei erst durch den nächsten Abgleich (pull).
+   */
+  private async resetSyncLink(): Promise<void> {
+    this.rev = '';
+    this.lastSyncAt = null;
+    this.dirty = false;
+    await this.deps.local.remove(KEY.rev);
+    await this.deps.local.remove(KEY.lastSync);
+    await this.deps.local.set(KEY.dirty, false);
+  }
+
+  /** Datei-Auswahl in den Options: alle KDBX im App-Scope (nur lesen). */
+  async remoteKdbxFiles(): Promise<RemoteFile[]> {
+    await this.init();
+    const cloud = this.cloud();
+    if (!cloud) throw new Error('Nicht mit Dropbox verbunden');
+    return cloud.listKdbxFiles();
   }
 
   async setRefreshToken(token: string): Promise<void> {

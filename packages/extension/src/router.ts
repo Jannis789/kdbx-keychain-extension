@@ -179,6 +179,9 @@ export function createRouter(vault: Vault): Route {
           await vault.setSettings(message.patch);
           return ok({ snapshot: await vault.snapshot() });
         }
+        case 'LIST_REMOTE_FILES': {
+          return ok({ files: await vault.remoteKdbxFiles() });
+        }
         case 'GET_DROPBOX_APP': {
           const cfg = dropboxAppConfig();
           return ok({

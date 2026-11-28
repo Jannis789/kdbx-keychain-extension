@@ -112,6 +112,12 @@ erst ein vollständig geladener und geöffneter Stand ersetzt beides. Andersheru
 stünde eine neue rev neben altem Inhalt — und der nächste Push würde den
 Remote-Stand still mit veraltetem Inhalt überschreiben.
 
+Datei-Auswahl: `LIST_REMOTE_FILES` listet rekursiv alle `.kdbx` im App-Scope
+(`files/list_folder`, paginiert). Ein Pfadwechsel setzt `rev`, `dirty` und den
+Zeitstempel zurück — die gehören zur alten Datei — und der nächste Abgleich
+(`SYNC_NOW`) lädt die gewählte Datei; gepusht wird vorher nichts, sonst
+überschriebe der alte Tresor die Auswahl.
+
 Polling: solange die Login-Liste im Popup sichtbar ist, fragt `SYNC_POLL` alle
 5 s nur die rev ab (`CloudPort.fetchRev`, kein Download) und lädt ausschließlich
 bei Abweichung. Das Popup-Dokument stirbt mit dem Schließen — es läuft kein
@@ -158,6 +164,12 @@ schneller), `twitch` (spätes Mount + React-Input-Events), `youtube-modal`.
   OAuth-Redirect-URI `https://giaekmmanecjlcpifjmleemimokmeoka.chromiumapp.org/`
   (einmalig in der Dropbox-App-Konsole eintragen). Fallback ohne App-Console-
   Änderung: Refresh-Token in der Options-Seite importieren.
+- **Firefox kennt kein ID-Pinning:** `identity.getRedirectURL()` liefert dort
+  `https://<profil-UUID>.extensions.allizom.org/` — die UUID ist pro Profil und
+  Add-on stabil, aber nicht vorhersagbar. Die Options-Seite zeigt die URI
+  kopierbar; pro Profil (bzw. neuem Dev-Profil) gehört sie einmal in die
+  App-Konsole. Dropbox prüft `redirect_uri` exakt, inklusive Schrägstrich —
+  Abweichung → „Invalid redirect_uri" im Auth-Fenster.
 - **Build-Defaults (entfernt, ADR-012):** die frühere Injection von
   `DEFAULT_REMOTE_PATH`/`DROPBOX_REFRESH_TOKEN` (`src/shared/build-defaults.ts`)
   ist weg — dieselben Defaults kommen jetzt aus dem Managed-Storage-Host-Deploy.

@@ -74,6 +74,8 @@ export type RuntimeMessage =
   | { type: 'SET_REFRESH_TOKEN'; refreshToken: string }
   | { type: 'DISCONNECT_DROPBOX' }
   | { type: 'SET_SETTINGS'; patch: Partial<Settings> }
+  /** Datei-Auswahl (Options): alle KDBX im Dropbox-App-Scope. */
+  | { type: 'LIST_REMOTE_FILES' }
   | { type: 'GET_DROPBOX_APP' }
   | { type: 'SET_DROPBOX_APP'; appKey: string; appSecret: string }
   | { type: 'FILL_INTO_DOM'; username?: string; password?: string; totp?: string };

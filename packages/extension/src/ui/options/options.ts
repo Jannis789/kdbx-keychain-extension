@@ -1,4 +1,5 @@
 /** Options-Seite (Phase 3): Dropbox-Verbindung + Auto-Lock/Pfad. */
+import type { RemoteFile } from '@kdbx-keychain/core';
 import { callBackground } from '../../platform/ipc';
 import type { Snapshot } from '../../shared/messages';
 
@@ -20,11 +21,15 @@ function toast(message: string): void {
   }, 2200);
 }
 
+/** Zuletzt gespeicherter Pfad — daran erkennt „Speichern", dass die Datei wechselt. */
+let currentPath = '';
+
 function applySnapshot(snap: Snapshot): void {
   statusEl.textContent = snap.sync.connected ? 'verbunden' : 'nicht verbunden';
   statusEl.className = `chip ${snap.sync.connected ? 'unlocked' : 'dim-chip'}`;
   autolockIn.value = String(snap.settings.autoLockMinutes);
   remotePathIn.value = snap.settings.remotePath;
+  currentPath = snap.settings.remotePath;
 }
 
 $('btn-connect').addEventListener('click', async () => {
@@ -89,8 +94,37 @@ $('btn-app').addEventListener('click', async () => {
   }
 });
 
+const pickIn = $<HTMLSelectElement>('pick-remotepath');
+
+/** Datei-Auswahl füllen: alle KDBX im App-Scope, aktuelle Datei vorselektiert. */
+async function loadFiles(): Promise<void> {
+  const { files } = await callBackground<{ files: RemoteFile[] }>({ type: 'LIST_REMOTE_FILES' });
+  pickIn.innerHTML = '';
+  const none = new Option(files.length === 0 ? '— keine .kdbx gefunden —' : '— Datei wählen —', '');
+  pickIn.add(none);
+  for (const f of files) {
+    const size = f.bytes >= 1024 ? `${Math.round(f.bytes / 1024)} KB` : `${f.bytes} B`;
+    pickIn.add(new Option(`${f.path} (${size})`, f.path));
+  }
+  pickIn.value = files.some((f) => f.path === remotePathIn.value) ? remotePathIn.value : '';
+}
+
+$('btn-list-files').addEventListener('click', async () => {
+  try {
+    await loadFiles();
+    toast('Dateien geladen');
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e));
+  }
+});
+
+pickIn.addEventListener('change', () => {
+  if (pickIn.value) remotePathIn.value = pickIn.value;
+});
+
 $('btn-save').addEventListener('click', async () => {
   try {
+    const changed = remotePathIn.value.trim() !== currentPath;
     const res = await callBackground<{ snapshot: Snapshot }>({
       type: 'SET_SETTINGS',
       patch: {
@@ -99,10 +133,27 @@ $('btn-save').addEventListener('click', async () => {
       },
     });
     applySnapshot(res.snapshot);
-    toast('Gespeichert');
+    if (!changed) {
+      toast('Gespeichert');
+      return;
+    }
+    // Andere Datei: Sync-Stand ist zurückgesetzt, die Datei kommt jetzt rein.
+    const sync = await callBackground<{ result: string }>({ type: 'SYNC_NOW' });
+    toast(
+      sync.result === 'local-changes'
+        ? 'Datei gewechselt — hier liegen noch eigene Änderungen (Konflikt)'
+        : sync.result === 'synced'
+          ? 'Datei übernommen — einmal entsperren'
+          : 'Datei gewechselt',
+    );
   } catch (e) {
     toast(e instanceof Error ? e.message : String(e));
   }
+});
+
+$('btn-copy-uri').addEventListener('click', async () => {
+  await navigator.clipboard.writeText($('redirect-uri').textContent ?? '');
+  toast('Redirect-URI kopiert');
 });
 
 (async function boot(): Promise<void> {
@@ -112,8 +163,8 @@ $('btn-save').addEventListener('click', async () => {
     const app = await callBackground<{ appKey: string; appSecret: string }>({ type: 'GET_DROPBOX_APP' });
     appKeyIn.value = app.appKey;
     appSecretIn.value = app.appSecret;
-    const uri = chrome.identity.getRedirectURL();
-    $('redirect-uri').textContent = uri;
+    $('redirect-uri').textContent = chrome.identity.getRedirectURL();
+    if (snap.sync.connected) await loadFiles().catch(() => {});
   } catch (e) {
     toast(e instanceof Error ? e.message : String(e));
   }

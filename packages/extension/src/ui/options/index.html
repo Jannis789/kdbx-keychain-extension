@@ -12,6 +12,8 @@
       .status-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
       .note { font-size: 11.5px; color: var(--fg-dim); margin: 4px 0 0; }
       .redirect { font-family: ui-monospace, monospace; font-size: 11px; user-select: all; }
+      .picker { display: flex; gap: 6px; align-items: center; }
+      .picker select { flex: 1; min-width: 0; }
       h3 { font-size: 12.5px; margin: 14px 0 6px; color: var(--fg-dim); text-transform: uppercase; letter-spacing: 0.4px; }
     </style>
   </head>
@@ -28,8 +30,16 @@
           <button id="btn-disconnect" class="btn small danger">Trennen</button>
         </div>
         <p class="note">
-          Redirect-URI (einmalig in der <a href="https://www.dropbox.com/developers/apps" target="_blank">Dropbox-App-Konsole</a> eintragen):
+          Redirect-URI — exakt so (inkl. Schrägstrich am Ende) in der
+          <a href="https://www.dropbox.com/developers/apps" target="_blank">Dropbox-App-Konsole</a>
+          unter „OAuth 2 → Redirect URIs" eintragen:
           <span id="redirect-uri" class="redirect"></span>
+          <button id="btn-copy-uri" class="btn small">Kopieren</button>
+          <br />
+          Firefox bildet die URI aus der <em>Profil-UUID</em> der Extension
+          (<code>…extensions.allizom.org</code>) — ein neues Profil ergibt eine neue
+          URI. Chrome nutzt die im Manifest gepinnte ID
+          (<code>…chromiumapp.org</code>), die bleibt stabil.
         </p>
         <h3>Alternativ: Refresh-Token importieren</h3>
         <div class="field">
@@ -59,7 +69,14 @@
         <div class="grid">
           <label for="set-autolock">Auto-Lock nach (Minuten, 0 = nie)</label>
           <input id="set-autolock" type="number" min="0" max="1440" step="1" />
-          <label for="set-remotepath">KDBX-Pfad auf Dropbox</label>
+          <label for="pick-remotepath">KDBX auf Dropbox</label>
+          <div class="picker">
+            <select id="pick-remotepath">
+              <option value="">— Dateien laden —</option>
+            </select>
+            <button id="btn-list-files" class="btn small" title="Dateien von Dropbox holen">⟳</button>
+          </div>
+          <label for="set-remotepath">… oder Pfad direkt</label>
           <input id="set-remotepath" type="text" placeholder="/kdbx-keychain/test.kdbx" />
         </div>
         <p class="note">Stay-open (ADR-004): Der Schlüssel liegt nur im RAM (storage.session) — nach Browser-Neustart einmal entsperren.</p>
