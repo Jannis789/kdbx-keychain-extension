@@ -31,13 +31,12 @@ export interface Snapshot {
   unlocked: boolean;
   settings: Settings;
   sync: SyncInfo;
-  /** Keyfile-Herkunft (nie der Inhalt): `local` = hier gewählt, `dropbox` = Pfad konfiguriert. */
+  /** Importiertes Keyfile (nur der Name — der Inhalt bleibt lokal, Tusk-Modell). */
   keyfile: KeyfileInfo | null;
 }
 
 export interface KeyfileInfo {
   name: string;
-  source: 'local' | 'dropbox';
 }
 
 export interface FillResult {
@@ -86,8 +85,8 @@ export type RuntimeMessage =
   | { type: 'SET_SETTINGS'; patch: Partial<Settings> }
   /** Datei-Auswahl (Options): Dateien im Dropbox-App-Scope nach Endung. */
   | { type: 'LIST_REMOTE_FILES'; suffixes?: string[] }
-  /** Options: lokale `.key`-Datei (One-Shot, nur in der Session). */
-  | { type: 'SET_KEYFILE_LOCAL'; name: string; b64: string }
+  /** Options: Keyfile-Datei importieren (Kopie bleibt lokal, wird nie übertragen). */
+  | { type: 'IMPORT_KEYFILE'; name: string; b64: string }
   | { type: 'CLEAR_KEYFILE' }
   | { type: 'GET_DROPBOX_APP' }
   | { type: 'SET_DROPBOX_APP'; appKey: string; appSecret: string }

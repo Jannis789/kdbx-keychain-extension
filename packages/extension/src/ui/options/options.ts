@@ -18,16 +18,13 @@ import type { Snapshot } from '../../shared/messages';
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 const KDBX_SUFFIXES = ['.kdbx'];
-const KEY_SUFFIXES = ['.key', '.keyx'];
 
 const statusEl = $('dropbox-status');
 const autolockIn = $<HTMLInputElement>('set-autolock');
 const remotePathIn = $<HTMLInputElement>('set-remotepath');
-const keyfilePathIn = $<HTMLInputElement>('set-keyfilepath');
 const pickIn = $<HTMLSelectElement>('pick-remotepath');
-const keyPickIn = $<HTMLSelectElement>('pick-keyfile');
+const keyFileIn = $<HTMLInputElement>('pick-keyfile');
 const keyfileStateEl = $('keyfile-state');
-const localKeyIn = $<HTMLInputElement>('pick-localkey');
 const tokenIn = $<HTMLTextAreaElement>('refresh-token');
 const codeIn = $<HTMLInputElement>('auth-code');
 const appKeyIn = $<HTMLInputElement>('set-appkey');
@@ -48,9 +45,8 @@ function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-/** Zuletzt gespeicherte Pfade — daran erkennt eine Änderung, dass sie etwas tut. */
+/** Zuletzt gespeicherter Pfad — daran erkennt eine Änderung, dass sie etwas tut. */
 let currentPath = '';
-let currentKeyPath = '';
 
 /** Option nur setzen, wenn sie existiert — sonst zeigt das Select wieder den Platzhalter. */
 function selectValue(select: HTMLSelectElement, value: string): void {
@@ -66,18 +62,11 @@ function applySnapshot(snap: Snapshot): void {
 
   autolockIn.value = String(snap.settings.autoLockMinutes);
   remotePathIn.value = snap.settings.remotePath;
-  keyfilePathIn.value = snap.settings.keyfilePath;
   currentPath = snap.settings.remotePath;
-  currentKeyPath = snap.settings.keyfilePath;
   selectValue(pickIn, currentPath);
-  selectValue(keyPickIn, currentKeyPath);
 
   keyfileStateEl.textContent = snap.keyfile
-    ? `Keyfile: ${snap.keyfile.name} (${
-        snap.keyfile.source === 'dropbox'
-          ? 'wird beim Entsperren einmal geholt'
-          : 'in dieser Sitzung gewählt'
-      })`
+    ? `Keyfile: ${snap.keyfile.name} (importiert, liegt nur lokal)`
     : 'Keyfile: keins — Entsperren nur mit Passwort';
   keyfileStateEl.className = `note ${snap.keyfile ? 'ok' : ''}`;
 }
@@ -198,13 +187,8 @@ async function fillPicker(
 }
 
 async function refreshFileLists(): Promise<void> {
-  await Promise.all([
-    fillPicker(pickIn, KDBX_SUFFIXES, '— Datei wählen —', '— keine .kdbx gefunden —'),
-    fillPicker(keyPickIn, KEY_SUFFIXES, '— Keyfile wählen —', '— keine .key gefunden —'),
-  ]).then(() => {
-    selectValue(pickIn, currentPath);
-    selectValue(keyPickIn, currentKeyPath);
-  });
+  await fillPicker(pickIn, KDBX_SUFFIXES, '— Datei wählen —', '— keine .kdbx gefunden —');
+  selectValue(pickIn, currentPath);
 }
 
 $('btn-list-files').addEventListener('click', async () => {
@@ -212,16 +196,6 @@ $('btn-list-files').addEventListener('click', async () => {
     await fillPicker(pickIn, KDBX_SUFFIXES, '— Datei wählen —', '— keine .kdbx gefunden —');
     selectValue(pickIn, currentPath);
     toast('Dateien geladen');
-  } catch (e) {
-    toast(errorText(e));
-  }
-});
-
-$('btn-list-keys').addEventListener('click', async () => {
-  try {
-    await fillPicker(keyPickIn, KEY_SUFFIXES, '— Keyfile wählen —', '— keine .key gefunden —');
-    selectValue(keyPickIn, currentKeyPath);
-    toast('Keyfiles geladen');
   } catch (e) {
     toast(errorText(e));
   }
@@ -253,58 +227,38 @@ async function applyRemotePath(path: string): Promise<void> {
   }
 }
 
-/** Keyfile-Pfad setzen: der Vault verwirft das gecachte Keyfile (one shot neu). */
-async function applyKeyfilePath(path: string): Promise<void> {
-  const next = path.trim();
-  if (next === currentKeyPath) return;
-  try {
-    const res = await callBackground<{ snapshot: Snapshot }>({
-      type: 'SET_SETTINGS',
-      patch: { keyfilePath: next },
-    });
-    applySnapshot(res.snapshot);
-    toast(next ? 'Keyfile gesetzt — wird beim Entsperren einmal geholt' : 'Ohne Keyfile');
-  } catch (e) {
-    toast(errorText(e));
-  }
-}
-
 pickIn.addEventListener('change', () => {
   if (pickIn.value) void applyRemotePath(pickIn.value);
 });
 
-keyPickIn.addEventListener('change', () => void applyKeyfilePath(keyPickIn.value));
-
 remotePathIn.addEventListener('change', () => void applyRemotePath(remotePathIn.value));
 
-keyfilePathIn.addEventListener('change', () => void applyKeyfilePath(keyfilePathIn.value));
-
-$('btn-localkey').addEventListener('click', () => localKeyIn.click());
-
-localKeyIn.addEventListener('change', () => {
-  const picked = localKeyIn.files?.[0];
+/** Tusk-Modell: Keyfile importieren — die Kopie bleibt lokal, wird nie übertragen. */
+keyFileIn.addEventListener('change', () => {
+  const picked = keyFileIn.files?.[0];
   if (!picked) return;
   void picked
     .arrayBuffer()
     .then(async (buf) => {
       const res = await callBackground<{ snapshot: Snapshot }>({
-        type: 'SET_KEYFILE_LOCAL',
+        type: 'IMPORT_KEYFILE',
         name: picked.name,
         b64: encodeBase64(new Uint8Array(buf)),
       });
       applySnapshot(res.snapshot);
-      toast(`${picked.name} übernommen (nur diese Sitzung)`);
+      keyFileIn.value = '';
+      toast(`${picked.name} importiert (bleibt lokal)`);
     })
     .catch((e: unknown) => toast(errorText(e)));
 });
 
+$('btn-import-keyfile').addEventListener('click', () => keyFileIn.click());
+
 $('btn-clear-keyfile').addEventListener('click', async () => {
   try {
-    const res = await callBackground<{ snapshot: Snapshot }>({
-      type: 'CLEAR_KEYFILE',
-    });
+    const res = await callBackground<{ snapshot: Snapshot }>({ type: 'CLEAR_KEYFILE' });
     applySnapshot(res.snapshot);
-    toast('Keyfile entfernt — Konfiguration gelöscht');
+    toast('Keyfile entfernt');
   } catch (e) {
     toast(errorText(e));
   }

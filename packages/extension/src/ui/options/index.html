@@ -38,7 +38,7 @@
           <button id="btn-connect" class="btn primary small">Verbinden</button>
           <button id="btn-disconnect" class="btn small danger" hidden>Trennen</button>
         </div>
-        <p class="note">Eine Verbindung reicht für alles: KDBX-Abgleich und Keyfile.</p>
+        <p class="note">Die Verbindung trägt den KDBX-Abgleich. Das Keyfile bleibt lokal und braucht kein Dropbox.</p>
 
         <details>
           <summary>Manuell verbinden — Code, Redirect-URI, App-Zugang</summary>
@@ -96,10 +96,9 @@
           </div>
           <label for="pick-keyfile">Keyfile (.key)</label>
           <div class="picker">
-            <select id="pick-keyfile">
-              <option value="">— kein Keyfile —</option>
-            </select>
-            <button id="btn-list-keys" class="btn small" title="Keyfiles von Dropbox holen">⟳</button>
+            <input id="pick-keyfile" type="file" accept=".key,.keyx" class="file-input" />
+            <button id="btn-import-keyfile" class="btn small">Importieren …</button>
+            <button id="btn-clear-keyfile" class="btn small">entfernen</button>
           </div>
         </div>
         <p class="note">
@@ -108,28 +107,18 @@
         </p>
         <p id="keyfile-state" class="note">Keyfile: —</p>
         <p class="note">
-          Das Keyfile ist <em>one shot</em>: einmal geholt, nur im RAM
-          (storage.session) — kein Abgleich, keine rev, nichts auf der Platte.
+          Das Keyfile wird <em>einmal importiert</em>: die Kopie bleibt lokal
+          (storage.local), wird nie übertragen und nicht abgeglichen — ein Keyfile im
+          selben Konto wie die KDBX wäre kein zweiter Faktor. Neu importieren jederzeit
+          hier.
         </p>
 
         <details>
-          <summary>Pfade direkt eingeben / lokale .key-Datei</summary>
+          <summary>KDBX-Pfad direkt eingeben</summary>
           <div class="grid">
             <label for="set-remotepath">KDBX-Pfad</label>
             <input id="set-remotepath" type="text" placeholder="/kdbx-keychain/test.kdbx" />
-            <label for="set-keyfilepath">Keyfile-Pfad</label>
-            <input id="set-keyfilepath" type="text" placeholder="/kdbx-keychain/export.key" />
-            <label for="pick-localkey">lokale .key</label>
-            <div class="picker">
-              <input id="pick-localkey" type="file" accept=".key,.keyx" class="file-input" />
-              <button id="btn-localkey" class="btn small">Datei wählen …</button>
-              <button id="btn-clear-keyfile" class="btn small">ohne Keyfile</button>
-            </div>
           </div>
-          <p class="note">
-            Eine lokale Datei gilt für diese Browser-Sitzung und überstimmt den
-            Dropbox-Pfad — ohne Upload, ohne Sync.
-          </p>
         </details>
       </div>
 

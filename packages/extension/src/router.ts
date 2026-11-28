@@ -195,8 +195,8 @@ export function createRouter(vault: Vault): Route {
         case 'LIST_REMOTE_FILES': {
           return ok({ files: await vault.remoteFiles(message.suffixes ?? ['.kdbx']) });
         }
-        case 'SET_KEYFILE_LOCAL': {
-          await vault.setLocalKeyfile(message.name, message.b64);
+        case 'IMPORT_KEYFILE': {
+          await vault.importKeyfile(message.name, message.b64);
           return ok({ snapshot: await vault.snapshot() });
         }
         case 'CLEAR_KEYFILE': {

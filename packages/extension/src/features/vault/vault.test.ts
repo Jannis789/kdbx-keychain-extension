@@ -553,56 +553,48 @@ describe('Vault — Felder & CRUD', () => {
   });
 });
 
-describe('Vault — Keyfile (One-Shot, kein Sync)', () => {
+describe('Vault — Keyfile (Tusk-Modell: lokal importiert, nie übertragen)', () => {
   const KEY_BYTES = Uint8Array.from({ length: 32 }, (_, i) => (i * 7 + 1) % 256);
 
-  it('lokale .key-Datei aus den Options: nur Session, kein Download, kein Sync', async () => {
+  it('importiertes Keyfile liegt in storage.local (nicht in der Session) und öffnet den Tresor', async () => {
     const f = makeFixture({ keyfile: KEY_BYTES });
     await seedCache(f.local, 's1', {});
-    await f.vault.setLocalKeyfile('export.key', encodeBase64(KEY_BYTES));
+    await f.vault.importKeyfile('export.key', encodeBase64(KEY_BYTES));
 
-    expect((await f.vault.snapshot()).keyfile).toEqual({ name: 'export.key', source: 'local' });
+    expect((await f.vault.snapshot()).keyfile).toEqual({ name: 'export.key' });
+    expect(f.session.dump().has('kdbx.keyfile')).toBe(false);
+
     await f.vault.unlock(MASTER);
     expect(f.vault.unlocked).toBe(true);
-    expect(f.local.dump().has('kdbx.keyfile')).toBe(false);
+    // Keyfile kommt nie aus der Cloud — auch nicht „einmal".
     expect(f.cloud.downloads).toEqual([]);
   });
 
-  it('Keyfile-Pfad: ein Download beim Entsperren, danach aus der Session', async () => {
+  it('übersteht Lock und Neustart: neue Vault-Instanz entsperrt mit der lokalen Kopie', async () => {
     const f = makeFixture({ keyfile: KEY_BYTES });
-    f.cloud.keyfiles['/keys/export.key'] = KEY_BYTES;
     await seedCache(f.local, 's1', {});
-    await f.vault.setSettings({ keyfilePath: '/keys/export.key' });
-    expect((await f.vault.snapshot()).keyfile).toEqual({ name: 'export.key', source: 'dropbox' });
-
+    await f.vault.importKeyfile('export.key', encodeBase64(KEY_BYTES));
     await f.vault.unlock(MASTER);
-    expect(f.vault.unlocked).toBe(true);
-    expect(f.cloud.downloads).toEqual(['/keys/export.key']);
-
-    // Lock räumt die Session — der nächste Unlock holt wieder genau einmal.
     await f.vault.lock();
-    await f.vault.unlock(MASTER);
-    expect(f.cloud.downloads).toEqual(['/keys/export.key', '/keys/export.key']);
+
+    const revived = new Vault({ ...f.deps });
+    await revived.unlock(MASTER);
+    expect(revived.unlocked).toBe(true);
+    expect((await revived.snapshot()).keyfile).toEqual({ name: 'export.key' });
   });
 
-  it('Keyfile-Pfad ohne Verbindung: klare Meldung statt InvalidKey', async () => {
+  it('ohne importiertes Keyfile bleibt eine Keyfile-DB zu', async () => {
     const f = makeFixture({ keyfile: KEY_BYTES });
-    f.cloud.keyfiles['/keys/export.key'] = KEY_BYTES;
     await seedCache(f.local, 's1', {});
-    await f.vault.setSettings({ keyfilePath: '/keys/export.key' });
-    await f.vault.disconnect();
-    await expect(f.vault.unlock(MASTER)).rejects.toThrow(/Keyfile liegt auf Dropbox/);
+    await expect(f.vault.unlock(MASTER)).rejects.toThrow(/Entsperren fehlgeschlagen/);
+    expect(f.vault.unlocked).toBe(false);
   });
 
-  it('anderer Keyfile-Pfad verwirft das gecachte Keyfile', async () => {
-    const f = makeFixture({ keyfile: KEY_BYTES });
-    f.cloud.keyfiles['/keys/a.key'] = KEY_BYTES;
-    await seedCache(f.local, 's1', {});
-    await f.vault.setSettings({ keyfilePath: '/keys/a.key' });
-    await f.vault.unlock(MASTER);
-    expect((await f.vault.snapshot()).keyfile).toEqual({ name: 'a.key', source: 'dropbox' });
-
-    await f.vault.setSettings({ keyfilePath: '/keys/b.key' });
-    expect((await f.vault.snapshot()).keyfile).toEqual({ name: 'b.key', source: 'dropbox' });
+  it('clearKeyfile entfernt die lokale Kopie', async () => {
+    const f = makeFixture();
+    await f.vault.importKeyfile('export.key', encodeBase64(KEY_BYTES));
+    await f.vault.clearKeyfile();
+    expect((await f.vault.snapshot()).keyfile).toBeNull();
+    expect(f.local.dump().has('kdbx.keyfile')).toBe(false);
   });
 });

@@ -392,10 +392,7 @@ function LockedView({ snapshot, onUnlocked }: { snapshot: Snapshot | null; onUnl
       ? {
           name: configuredKey.name,
           cls: 'file-name',
-          title:
-            configuredKey.source === 'dropbox'
-              ? 'wird beim Entsperren einmal von Dropbox geholt'
-              : 'in dieser Browser-Sitzung gewählt',
+          title: 'importiert (liegt lokal, wird nie übertragen)',
         }
       : prefill.status === 'ok'
         ? { name: prefill.name, cls: 'file-name', title: prefill.path }

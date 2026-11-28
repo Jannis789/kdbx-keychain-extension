@@ -1,12 +1,12 @@
 /**
  * VaultService — das Herz der Extension.
  *
- * Stay-open (ADR-004): Master-Passwort/Keyfile + KDBX-Ciphertext liegen
- * ausschließlich in storage.session (RAM, stirbt mit dem Browser). Der
- * Service-Worker kann jederzeit sterben — beim nächsten Zugriff wird aus
- * der Session rekonstruiert (deshalb „stay open“ über SW-Neustarts).
- * Auf Disk (storage.local) liegt NUR der verschlüsselte KDBX-Cache, nie
- * ein Schlüssel.
+ * Stay-open (ADR-004): Master-Passwort + KDBX-Ciphertext liegen ausschließlich
+ * in storage.session (RAM, stirbt mit dem Browser). Der Service-Worker kann
+ * jederzeit sterben — beim nächsten Zugriff wird aus der Session rekonstruiert
+ * (deshalb „stay open“ über SW-Neustarts). Auf Disk (storage.local) liegt der
+ * verschlüsselte KDBX-Cache und das **importierte Keyfile** (Amendment
+ * Keyfile: wie Tusk, nie übertragen) — nie das Master-Passwort.
  *
  * Sync (ADR-005): nach jeder Mutation sofortiger rev-basierter Push; ein
  * fremder Stand ohne eigene Änderungen ist die neuere Version (kein Konflikt).
@@ -53,18 +53,18 @@ export interface VaultDeps {
 
 interface StoredCreds {
   password?: string;
-  keyFileBase64?: string;
 }
 
 /**
- * Keyfile-Ablage — **nur** storage.session (ADR-004). `source` ist die Herkunft:
- * `local` = in den Options gewählte Datei, `dropbox` = einmalig geholter
- * Remote-Pfad (One-Shot, kein Sync).
+ * Importiertes Keyfile — **bewusst auf der Platte** (`storage.local`), genau
+ * wie Tusk es macht: einmal importieren, Kopie bleibt lokal, wird **nie**
+ * übertragen und nie abgeglichen. Ein Keyfile im selben Cloud-Konto wie die
+ * KDBX wäre kein zweiter Faktor mehr. Begründung ausführlich in ADR-004
+ * (Amendment Keyfile).
  */
 interface StoredKeyfile {
   b64: string;
   name: string;
-  source: 'local' | 'dropbox';
 }
 
 interface ConflictState {
@@ -87,11 +87,6 @@ const KEY = {
   dirty: 'kdbx.dirty',
   keyfile: 'kdbx.keyfile',
 } as const;
-
-/** Dateiname aus einem Dropbox-Pfad (Anzeige im Popup/Options). */
-function fileNameOf(path: string): string {
-  return path.split('/').pop() || path;
-}
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -166,7 +161,7 @@ export class Vault {
     this.dirty = (await this.deps.local.get(KEY.dirty)) === true;
     // Stay-open (ADR-004): SW-Neustart → aus storage.session rekonstruieren.
     const creds = (await this.deps.session.get(KEY.creds)) as StoredCreds | undefined;
-    const keyfile = (await this.deps.session.get(KEY.keyfile)) as StoredKeyfile | undefined;
+    const keyfile = await this.storedKeyfile();
     const bytes = (await this.deps.session.get(KEY.bytes)) as string | undefined;
     if (creds && bytes) {
       try {
@@ -194,7 +189,6 @@ export class Vault {
     await this.deps.session.remove(KEY.creds);
     await this.deps.session.remove(KEY.bytes);
     await this.deps.session.remove(KEY.activity);
-    await this.deps.session.remove(KEY.keyfile);
   }
 
   // ---------- Snapshot ----------
@@ -210,17 +204,13 @@ export class Vault {
   }
 
   /**
-   * Was Popup/Options anzeigen: `dropbox` heißt „Pfad ist konfiguriert, die
-   * Bytes kommen erst beim Entsperren", `local` heißt „in dieser Sitzung
-   * gewählt". Auf der Platte liegt in beiden Fällen nichts.
+   * Keyfile-Anzeige für Popup/Options: nur der Dateiname, nie der Inhalt.
+   * Das Keyfile selbst liegt in `storage.local` (Tusk-Modell).
    */
   async keyfileInfo(): Promise<KeyfileInfo | null> {
     await this.init();
-    const stored = (await this.deps.session.get(KEY.keyfile)) as StoredKeyfile | undefined;
-    if (stored) return { name: stored.name, source: stored.source };
-    return this.settings.keyfilePath
-      ? { name: fileNameOf(this.settings.keyfilePath), source: 'dropbox' }
-      : null;
+    const stored = await this.storedKeyfile();
+    return stored ? { name: stored.name } : null;
   }
 
   async syncInfo(): Promise<SyncInfo> {
@@ -256,56 +246,40 @@ export class Vault {
     const stored: StoredCreds = {};
     if (password) stored.password = password;
     const keyfile = keyFileBase64
-      ? ({ b64: keyFileBase64, name: 'manuell gewählt', source: 'local' } satisfies StoredKeyfile)
-      : await this.resolveKeyfile();
+      ? ({ b64: keyFileBase64, name: 'manuell gewählt' } satisfies StoredKeyfile)
+      : await this.storedKeyfile();
     try {
-      this.db = await this.deps.port.open(decodeBase64(b64), toUnlockOptions(password, keyfile ?? undefined));
+      this.db = await this.deps.port.open(
+        decodeBase64(b64),
+        toUnlockOptions(password, keyfile ?? undefined),
+      );
     } catch (e) {
       throw new Error(`Entsperren fehlgeschlagen — Passwort/Keyfile falsch? (${errText(e)})`);
     }
     await this.deps.session.set(KEY.creds, stored);
-    if (keyfile) await this.deps.session.set(KEY.keyfile, keyfile);
     await this.deps.session.set(KEY.bytes, b64);
     await this.deps.session.set(KEY.activity, this.now());
     await this.scheduleAutoLock();
   }
 
   /**
-   * Keyfile für den Unlock besorgen: erst die Session (in den Options gewählt
-   * oder früher geholt), dann genau **einmal** von Dropbox. Kein rev, kein
-   * Push, keine Konflikte — das ist der Unterschied zum KDBX-Sync (ADR-005).
+   * Das importierte Keyfile (Tusk-Modell, ADR-004-Amendment): liegt in
+   * `storage.local`, wird bei jedem Unlock von dort gelesen, **nie** übertragen
+   * und **nicht** abgeglichen. Kein rev, kein Push, keine Konflikte.
    */
-  private async resolveKeyfile(): Promise<StoredKeyfile | null> {
-    const cached = (await this.deps.session.get(KEY.keyfile)) as StoredKeyfile | undefined;
-    if (cached) return cached;
-    const path = this.settings.keyfilePath;
-    if (!path) return null;
-    const cloud = this.cloud();
-    if (!cloud) {
-      throw new Error(
-        'Keyfile liegt auf Dropbox, aber keine Verbindung — bitte in den Einstellungen verbinden.',
-      );
-    }
-    const latest = await cloud.fetchLatest(path);
-    const keyfile: StoredKeyfile = {
-      b64: encodeBase64(latest.bytes),
-      name: fileNameOf(path),
-      source: 'dropbox',
-    };
-    await this.deps.session.set(KEY.keyfile, keyfile);
-    return keyfile;
+  private async storedKeyfile(): Promise<StoredKeyfile | undefined> {
+    return ((await this.deps.local.get(KEY.keyfile)) as StoredKeyfile | undefined) ?? undefined;
   }
 
-  /** Options: lokale `.key`-Datei — One-Shot, liegt ausschließlich in der Session. */
-  async setLocalKeyfile(name: string, b64: string): Promise<void> {
+  /** Options: Keyfile importieren — eine Kopie bleibt lokal, wie bei Tusk. */
+  async importKeyfile(name: string, b64: string): Promise<void> {
     await this.init();
-    await this.deps.session.set(KEY.keyfile, { b64, name, source: 'local' } satisfies StoredKeyfile);
-    if (this.settings.keyfilePath) await this.setSettings({ keyfilePath: '' });
+    await this.deps.local.set(KEY.keyfile, { b64, name } satisfies StoredKeyfile);
   }
 
   async clearKeyfile(): Promise<void> {
     await this.init();
-    await this.deps.session.remove(KEY.keyfile);
+    await this.deps.local.remove(KEY.keyfile);
   }
 
   async lock(): Promise<void> {
@@ -478,7 +452,7 @@ export class Vault {
    */
   private async adoptRemote(bytes: Uint8Array, rev: string): Promise<void> {
     const stored = (await this.deps.session.get(KEY.creds)) as StoredCreds | undefined;
-    const keyfile = (await this.deps.session.get(KEY.keyfile)) as StoredKeyfile | undefined;
+    const keyfile = await this.storedKeyfile();
     const db = stored
       ? await this.deps.port.open(bytes, toUnlockOptions(stored.password, keyfile))
       : null;
@@ -655,11 +629,6 @@ export class Vault {
     await this.init();
     const next = mergeSettings(this.settings, patch);
     if (next.remotePath !== this.settings.remotePath) await this.resetSyncLink();
-    // Anderer Keyfile-Pfad = anderer Schlüssel: das gecachte Keyfile ist
-    // ungültig und wird beim nächsten Entsperren neu geholt (one shot).
-    if (next.keyfilePath !== this.settings.keyfilePath) {
-      await this.deps.session.remove(KEY.keyfile);
-    }
     this.settings = next;
     await this.deps.local.set(KEY.settings, this.settings);
     await this.scheduleAutoLock();

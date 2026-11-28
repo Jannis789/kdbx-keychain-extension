@@ -1,5 +1,5 @@
 /**
- * Nutzereinstellungen: Auto-Lock, Dropbox-Pfade. Pure — ohne Browser testbar.
+ * Nutzereinstellungen: Auto-Lock, Dropbox-Pfad. Pure — ohne Browser testbar.
  */
 
 export interface Settings {
@@ -7,14 +7,6 @@ export interface Settings {
   autoLockMinutes: number;
   /** KDBX-Pfad im Cloud-Speicher (Dropbox-Root relativ). */
   remotePath: string;
-  /**
-   * Optionaler Pfad zum Keyfile (`.key`/`.keyx`) im Cloud-Speicher.
-   *
-   * Bewusst **kein** Teil des Syncs (ADR-005 gilt nur für die KDBX): ein
-   * One-Shot-Download beim Entsperren, danach nur im RAM (storage.session) —
-   * keine rev, kein Push, keine Konflikte. `''` = kein Remote-Keyfile.
-   */
-  keyfilePath: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -22,7 +14,6 @@ export const DEFAULT_SETTINGS: Settings = {
   // Repo-Fallback; Host-Deploy (ADR-012, managed.remotePath) übersteuert via
   // Seed vor mergeSettings — siehe vault.doInit.
   remotePath: '/kdbx-keychain/test.kdbx',
-  keyfilePath: '',
 };
 
 /**
@@ -42,14 +33,6 @@ export function mergeSettings(current: Settings, patch: Partial<Settings>): Sett
   }
   if (typeof next.remotePath !== 'string' || !next.remotePath.startsWith('/')) {
     throw new Error(`Dropbox-Pfad muss im Root beginnen ("/…"), kam: "${String(next.remotePath)}"`);
-  }
-  if (
-    typeof next.keyfilePath !== 'string' ||
-    (next.keyfilePath !== '' && !next.keyfilePath.startsWith('/'))
-  ) {
-    throw new Error(
-      `Keyfile-Pfad muss leer oder im Root beginnen ("/…"), kam: "${String(next.keyfilePath)}"`,
-    );
   }
   return next;
 }

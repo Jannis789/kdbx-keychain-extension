@@ -84,8 +84,9 @@ kdbxweb sitzt nur hinter dem `DatabasePort`-Interface (packages/core/src/types.t
   Keyfile) **und der verschlüsselte KDBX-Ciphertext** ausschließlich in
   `chrome.storage.session` (RAM, wird beim Browser-Ende verworfen). Das
   überlebt Service-Worker-Neustarts → „stay open“ für die ganze Browser-Session.
-  Auf Disk (`storage.local`) liegt nur der **Ciphertext-Cache** (KDBX bleibt
-  AES-256/Argon2-geschützt) — nie Passwort, Keyfile oder abgeleiteter Key.
+  Auf Disk (`storage.local`) liegt der **Ciphertext-Cache** (KDBX bleibt
+  AES-256/Argon2-geschützt) und das **importierte Keyfile** (Amendment unten) —
+  nie das Passwort oder der abgeleitete Key.
   Auto-Lock nach Inaktivität (Default 15 min, konfigurierbar; `chrome.alarms`).
 - **Desktop:** gsecrets läuft dauerhaft (GNOME-Autostart) und hält die DB offen.
 - **Bewusst NICHT:** Master-Passwort oder abgeleiteter Key auf Disk
@@ -93,6 +94,16 @@ kdbxweb sitzt nur hinter dem `DatabasePort`-Interface (packages/core/src/types.t
   möglich — abgelehnt.
 - **Akzeptierter Kompromiss:** nach Browser-/Rechner-Neustart einmal entsperren.
   Optional später: Freigabe via OS-Keyring (libsecret) als Opt-in.
+
+**Amendment (2026-11-28) — Keyfile-Kopie auf der Platte (Tusk-Modell).** Der
+Satz „nie ein Schlüssel auf Disk" gilt für **Master-Passwort und abgeleiteten
+Key**, nicht für das importierte Keyfile. Wie Tusk (Wiki „Sensitive Data"):
+Keyfile **einmal importieren**, als Kopie in `storage.local` halten, **nie
+übertragen**; gültig bis zum erneuten Import oder `entfernen`. Begründung: ein
+Keyfile im selben Cloud-Konto wie die KDBX ist kein zweiter Faktor mehr, der
+Datei-Ort schützt nicht (KeePass-Doku: geheim muss der *Inhalt* bleiben), und
+wer Dateizugriff hat, liest die Originaldatei ohnehin. Preis: eine zusätzliche
+Kopie im Browserprofil — die „entfernen" löscht.
 
 ### ADR-005 — Sync & Konflikte
 Optimistische Nebenläufigkeit: vor jedem Upload wird die Dropbox-`rev` über
@@ -124,19 +135,17 @@ bei Abweichung. Das Popup-Dokument stirbt mit dem Schließen — es läuft kein
 Timer im Hintergrund, und der Download entfällt, solange niemand sonst
 geschrieben hat.
 
-**Amendment (2026-11-28) — Options-Seite & Keyfile (one shot).** Die
-Einstellungen folgen der Reihenfolge des Einrichtens: **Dropbox → Dateien →
-Sicherheit**. Alles Seltene (Redirect-URI, Code-Flow, Refresh-Token-Import,
-App-Zugang, freie Pfade, lokale `.key`) steckt in `<details>`; im Alltag stehen
-drei Karten da. Die KDBX wird weiter abgeglichen (oben), das **Keyfile ist
-ausdrücklich kein Sync-Objekt**: `settings.keyfilePath` ist nur ein Zeiger, die
-Bytes werden beim Entsperren **einmal** geholt (`CloudPort.fetchLatest`) und
-liegen danach ausschließlich in `storage.session` — keine rev, kein Push, keine
-Konflikte, nichts auf der Platte. Eine in den Options gewählte lokale `.key`
-überstimmt den Remote-Pfad (und wird nie hochgeladen). Ein Pfadwechsel verwirft
-das gecachte Keyfile, damit der nächste Unlock nicht am alten Schlüssel
-scheitert. Das Popup zeigt über `Snapshot.keyfile` nur Herkunft und Namen
-(`local` | `dropbox`), nie den Inhalt.
+**Amendment (2026-11-28) — Options-Seite & Keyfile.** Die Einstellungen folgen
+der Reihenfolge des Einrichtens: **Dropbox → Dateien → Sicherheit**. Alles
+Seltene (Redirect-URI, Code-Flow, Refresh-Token-Import, App-Zugang, freier Pfad)
+steckt in `<details>`; im Alltag stehen drei Karten da.
+
+Das Keyfile ist **kein Sync-Objekt** (ADR-004-Amendment): importiert, lokal,
+nie übertragen — nur die KDBX wird abgeglichen (sofortiger Push nach jeder
+Mutation, fremder Stand beim Sichtbarwerden via `SYNC_POLL`, Konflikt nur bei
+eigenen ungepushten Änderungen). Ein Dateiwechsel setzt rev/dirty/Zähler zurück
+und lädt die neue Datei im nächsten Abgleich; gepusht wird vorher nichts. Das
+Popup zeigt vom Keyfile nur den Namen (`Snapshot.keyfile`), nie den Inhalt.
 
 ### ADR-006 — Auto-Fill (Antwort auf Tusks Schwachpunkt)
 Eigener Content-Script-Ansatz statt iframe-Injection:
