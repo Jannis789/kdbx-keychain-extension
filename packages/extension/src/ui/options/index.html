@@ -41,6 +41,18 @@
           URI. Chrome nutzt die im Manifest gepinnte ID
           (<code>…chromiumapp.org</code>), die bleibt stabil.
         </p>
+        <h3>Ohne Redirect-URI — Code einfügen (empfohlen für Firefox)</h3>
+        <div class="status-row">
+          <button id="btn-code-start" class="btn primary small">1. Code anfordern</button>
+          <input id="auth-code" type="text" autocomplete="off" placeholder="Code von dropbox.com einfügen" />
+          <button id="btn-code-finish" class="btn small">2. Übernehmen</button>
+        </div>
+        <p class="note">
+          Dropbox zeigt den Code nach der Freigabe direkt auf dropbox.com an
+          (kein Redirect-URI-Eintrag in der App-Konsole nötig — der Code-Flow
+          erlaubt das Weglassen).
+        </p>
+
         <h3>Alternativ: Refresh-Token importieren</h3>
         <div class="field">
           <textarea id="refresh-token" rows="2" placeholder="refresh_token (z. B. aus rclone.conf [dropbox] token=… JSON)"></textarea>

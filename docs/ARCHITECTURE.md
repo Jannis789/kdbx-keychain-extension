@@ -164,6 +164,12 @@ schneller), `twitch` (spätes Mount + React-Input-Events), `youtube-modal`.
   OAuth-Redirect-URI `https://giaekmmanecjlcpifjmleemimokmeoka.chromiumapp.org/`
   (einmalig in der Dropbox-App-Konsole eintragen). Fallback ohne App-Console-
   Änderung: Refresh-Token in der Options-Seite importieren.
+- **Ohne Redirect-URI (empfohlen, Firefox):** Dropbox erlaubt beim Code-Flow
+  das *Weglassen* von `redirect_uri` — dann zeigt dropbox.com den Code an und
+  der Nutzer fügt ihn in den Options ein (`DROPBOX_CODE_START` /
+  `DROPBOX_CODE_FINISH`, PKCE-Verifier in `storage.session`). Keine Einträge in
+  der App-Konsole nötig; `exchangeCode` schickt dann ebenfalls kein
+  `redirect_uri` (sonst „Invalid redirect_uri").
 - **Firefox kennt kein ID-Pinning:** `identity.getRedirectURL()` liefert dort
   `https://<profil-UUID>.extensions.allizom.org/` — die UUID ist pro Profil und
   Add-on stabil, aber nicht vorhersagbar. Die Options-Seite zeigt die URI

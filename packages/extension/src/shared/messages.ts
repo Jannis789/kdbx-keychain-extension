@@ -71,6 +71,9 @@ export type RuntimeMessage =
   | { type: 'SYNC_POLL' }
   | { type: 'CONFLICT_RESOLVE'; mode: 'push' | 'pull' }
   | { type: 'CONNECT_DROPBOX' }
+  /** Ohne Redirect-URI: Tab öffnen, Dropbox zeigt den Code an. */
+  | { type: 'DROPBOX_CODE_START' }
+  | { type: 'DROPBOX_CODE_FINISH'; code: string }
   | { type: 'SET_REFRESH_TOKEN'; refreshToken: string }
   | { type: 'DISCONNECT_DROPBOX' }
   | { type: 'SET_SETTINGS'; patch: Partial<Settings> }

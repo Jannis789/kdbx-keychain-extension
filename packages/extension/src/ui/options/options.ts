@@ -42,6 +42,32 @@ $('btn-connect').addEventListener('click', async () => {
   }
 });
 
+const codeIn = $<HTMLInputElement>('auth-code');
+
+$('btn-code-start').addEventListener('click', async () => {
+  try {
+    await callBackground<{ url: string }>({ type: 'DROPBOX_CODE_START' });
+    toast('Tab geöffnet — nach der Freigabe den Code einfügen');
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e));
+  }
+});
+
+$('btn-code-finish').addEventListener('click', async () => {
+  try {
+    const res = await callBackground<{ snapshot: Snapshot }>({
+      type: 'DROPBOX_CODE_FINISH',
+      code: codeIn.value.trim(),
+    });
+    applySnapshot(res.snapshot);
+    codeIn.value = '';
+    await loadFiles().catch(() => {});
+    toast('Mit Dropbox verbunden');
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e));
+  }
+});
+
 $('btn-disconnect').addEventListener('click', async () => {
   try {
     const res = await callBackground<{ snapshot: Snapshot }>({ type: 'DISCONNECT_DROPBOX' });

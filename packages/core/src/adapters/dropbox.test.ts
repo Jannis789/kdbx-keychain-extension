@@ -123,6 +123,31 @@ describe('DropboxCloud', () => {
     expect(r.rev).toBe('abc');
   });
 
+  it('buildAuthUrl ohne redirect_uri (Code-Anzeige statt Redirect)', async () => {
+    const pkce = await generatePkce();
+    const url = new URL(buildAuthUrl({ appKey: 'k', pkce }));
+    expect(url.searchParams.has('redirect_uri')).toBe(false);
+    expect(url.searchParams.get('token_access_type')).toBe('offline');
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(url.searchParams.get('state')).toBe(pkce.state);
+  });
+
+  it('exchangeCode ohne redirect_uri schickt kein redirect_uri-Feld', async () => {
+    const { cloud: _unused, calls } = makeCloud([tokenRoute()]);
+    await exchangeCode({
+      appKey: 'k',
+      code: 'c',
+      codeVerifier: 'v',
+      fetchImpl: (async (url: string | URL, init?: RequestInit) => {
+        calls.push({ url: String(url), ...(init ? { init } : {}) });
+        return jsonRes({ access_token: 'at', refresh_token: 'rt', expires_in: 1 });
+      }) as unknown as typeof fetch,
+    });
+    const body = String(calls[0]!.init!.body);
+    expect(body).toContain('code_verifier=v');
+    expect(body).not.toContain('redirect_uri');
+  });
+
   it('putIfUnchanged: Erfolg mit neuer rev', async () => {
     const { cloud, calls } = makeCloud([
       tokenRoute(),

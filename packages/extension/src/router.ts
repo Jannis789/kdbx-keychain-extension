@@ -11,7 +11,12 @@ import type {
   TotpInfo,
 } from './shared/messages';
 import { clearPendingFill, rememberPendingFill, takePendingFill } from './features/autofill/pending';
-import { connectDropboxPkce, dropboxRedirectUri } from './features/sync/oauth';
+import {
+  connectDropboxPkce,
+  dropboxRedirectUri,
+  finishDropboxCode,
+  startDropboxCode,
+} from './features/sync/oauth';
 import { dropboxAppConfig, saveDropboxAppConfig } from './features/sync/credentials';
 import { fetchKeyfileViaNative } from './features/unlock/native-keyfile';
 import {
@@ -164,6 +169,14 @@ export function createRouter(vault: Vault): Route {
         }
         case 'CONNECT_DROPBOX': {
           await connectDropboxPkce(vault);
+          await vault.pushBestEffort();
+          return ok({ snapshot: await vault.snapshot() });
+        }
+        case 'DROPBOX_CODE_START': {
+          return ok(await startDropboxCode());
+        }
+        case 'DROPBOX_CODE_FINISH': {
+          await finishDropboxCode(vault, message.code);
           await vault.pushBestEffort();
           return ok({ snapshot: await vault.snapshot() });
         }

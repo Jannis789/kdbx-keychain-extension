@@ -71,7 +71,8 @@ interface CryptoLike {
 
 export function buildAuthUrl(opts: {
   appKey: string;
-  redirectUri: string;
+  /** Ohne `redirectUri` zeigt Dropbox den Code auf dropbox.com an (kein Konsole-Eintrag nötig). */
+  redirectUri?: string;
   pkce: Pkce;
 }): string {
   const q = new URLSearchParams({
@@ -80,7 +81,7 @@ export function buildAuthUrl(opts: {
     token_access_type: 'offline',
     code_challenge: opts.pkce.challenge,
     code_challenge_method: 'S256',
-    redirect_uri: opts.redirectUri,
+    ...(opts.redirectUri ? { redirect_uri: opts.redirectUri } : {}),
     state: opts.pkce.state,
   });
   return `${AUTH_URL}?${q}`;
@@ -108,7 +109,8 @@ async function readTokenResponse(res: Response): Promise<TokenResponse> {
 export async function exchangeCode(opts: {
   appKey: string;
   code: string;
-  redirectUri: string;
+  /** Muss zur Autorisierungs-Anfrage passen: weggelassen, wenn dort keine war. */
+  redirectUri?: string;
   codeVerifier: string;
   fetchImpl?: typeof fetch;
 }): Promise<TokenResponse> {
@@ -118,7 +120,7 @@ export async function exchangeCode(opts: {
     body: new URLSearchParams({
       code: opts.code,
       grant_type: 'authorization_code',
-      redirect_uri: opts.redirectUri,
+      ...(opts.redirectUri ? { redirect_uri: opts.redirectUri } : {}),
       code_verifier: opts.codeVerifier,
       client_id: opts.appKey,
     }),
