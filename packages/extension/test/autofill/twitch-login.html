@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <title>Twitch Login (Nachbau)</title>
+    <style>
+      body { font: 14px sans-serif; margin: 0; }
+      header { display: flex; gap: 8px; align-items: center; padding: 8px; background: #18181b; color: #efeff1; }
+      #modal { position: fixed; inset: 0; background: #000a; display: flex; align-items: center; justify-content: center; }
+      #modal .card { background: #fff; padding: 16px; width: 280px; display: flex; flex-direction: column; gap: 8px; }
+    </style>
+  </head>
+  <body>
+    <!-- Twitch rendert clientseitig: im HTML steht kein Login-Formular, es wird
+         nach der Hydration eingehängt (hier: 700 ms). Dazu das Suchfeld im
+         Header, das nie gefüllt werden darf. React-Mechanik: Werte kommen über
+         input-Events an, nicht über direkte Zuweisung. -->
+    <header>
+      <strong>twitch</strong>
+      <input type="search" name="search" id="search" placeholder="Suchen" aria-label="Suchen" />
+    </header>
+
+    <script src="harness.js"></script>
+    <script src="content.js"></script>
+    <script>
+      const { check, fill, log } = window.__kdbx;
+
+      // React-State: nur was als input-Event ankommt, gilt als gefüllt.
+      const state = {};
+      const mount = () => {
+        const modal = document.createElement('div');
+        modal.id = 'modal';
+        modal.innerHTML = `
+          <form class="card" id="login-form">
+            <h2>Anmelden</h2>
+            <input type="text" autocomplete="username" name="username" id="login-username" aria-label="Benutzername" />
+            <input type="password" autocomplete="current-password" name="password" id="password" aria-label="Passwort" />
+            <button type="submit">Anmelden</button>
+          </form>`;
+        modal.addEventListener('input', (e) => { state[e.target.name] = e.target.value; });
+        document.body.append(modal);
+      };
+
+      // Fill kommt, BEVOR das Formular existiert (User klickt sofort).
+      const r = fill({ username: 'jannis', password: 'geheim-123' });
+      check('vor-mount-nichts-gefunden', r.username === false && r.password === false, r);
+      check('vor-mount-pending', r.pending === true, r);
+
+      window.__kdbx.after(700, mount);
+
+      window.__kdbx.after(1_800, () => {
+        check('formular-gefunden-benutzer', window.__kdbx.val('#login-username') === 'jannis', window.__kdbx.val('#login-username'));
+        check('formular-gefunden-passwort', window.__kdbx.val('#password') === 'geheim-123', window.__kdbx.val('#password'));
+        check('react-state-username', state.username === 'jannis', state.username);
+        check('react-state-passwort', state.password === 'geheim-123', state.password);
+        check('suchfeld-unangetastet', window.__kdbx.val('#search') === '', window.__kdbx.val('#search'));
+        log('done');
+        window.__kdbx.summary();
+      });
+    </script>
+  </body>
+</html>

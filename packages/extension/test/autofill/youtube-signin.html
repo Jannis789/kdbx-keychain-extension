@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <title>YouTube — Anmelde-Dialog (Nachbau)</title>
+    <style>
+      body { font: 14px sans-serif; }
+      #dialog { position: fixed; inset: 0; background: #000a; display: flex; align-items: center; justify-content: center; }
+      #dialog .card { background: #fff; padding: 16px; width: 300px; display: flex; flex-direction: column; gap: 8px; }
+    </style>
+  </head>
+  <body>
+    <!-- YouTube zeigt den Google-Login in einem Dialog, der nach dem Klick
+         asynchron aufgebaut wird (hier 500 ms). Der Fill passiert direkt nach
+         dem Klick — also bevor das Feld existiert. -->
+    <main>
+      <h1>YouTube</h1>
+      <button type="button" id="signin">Anmelden</button>
+    </main>
+
+    <script src="harness.js"></script>
+    <script src="content.js"></script>
+    <script>
+      const { check, fill, log } = window.__kdbx;
+
+      document.getElementById('signin').addEventListener('click', () => {
+        const r = fill({ username: 'jannis@example.org', password: 'geheim-123' });
+        check('dialog-noch-nicht-da', r.password === false, r);
+        check('dialog-pending', r.pending === true, r);
+
+        window.__kdbx.after(500, () => {
+          const dialog = document.createElement('div');
+          dialog.id = 'dialog';
+          dialog.innerHTML = `
+            <div class="card" id="google-form">
+              <h2>Bei Google anmelden</h2>
+              <input type="text" autocomplete="username webauthn" aria-label="Email or phone" name="identifier" id="identifierId" />
+              <input type="password" name="hiddenPassword" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;top:0" />
+            </div>`;
+          document.body.append(dialog);
+        });
+
+        window.__kdbx.after(1_500, () => {
+          check('dialog-benutzer', window.__kdbx.val('#identifierId') === 'jannis@example.org', window.__kdbx.val('#identifierId'));
+          check('dialog-falle-leer', window.__kdbx.val('[name=hiddenPassword]') === '');
+          log('done');
+          window.__kdbx.summary();
+        });
+      });
+
+      document.getElementById('signin').click();
+    </script>
+  </body>
+</html>

@@ -4,11 +4,13 @@
  */
 import type {
   FillResult,
+  FillValues,
   RuntimeMessage,
   RuntimeResponse,
   Snapshot,
   TotpInfo,
 } from './shared/messages';
+import { clearPendingFill, rememberPendingFill, takePendingFill } from './features/autofill/pending';
 import { connectDropboxPkce, dropboxRedirectUri } from './features/sync/oauth';
 import { dropboxAppConfig, saveDropboxAppConfig } from './features/sync/credentials';
 import { fetchKeyfileViaNative } from './features/unlock/native-keyfile';
@@ -30,15 +32,43 @@ async function fillEntry(vault: Vault, entryId: string): Promise<{ filled: FillR
   if (!tabId) throw new Error('Kein aktiver Tab gefunden');
   const fields = entry.fields;
   const totp = fields.totp ? (await vault.totpNow(entryId))?.code : undefined;
-  const payload: RuntimeMessage = {
-    type: 'FILL_INTO_DOM',
+  const values: FillValues = {
     ...(fields.username ? { username: fields.username } : {}),
     ...(fields.password ? { password: fields.password } : {}),
     ...(totp ? { totp } : {}),
   };
-  await ensureContentScript(tabId);
-  const filled = await sendTabMessage<FillResult>(tabId, payload);
+  const filled = await fillIntoDom(tabId, values);
   return { filled, title: fields.title };
+}
+
+/**
+ * Fill ins Dokument + Auftrag für danach. Bleibt etwas offen (Google & Co.
+ * zeigen das Passwort-Feld erst auf der nächsten Seite), wird der Rest für
+ * diesen Tab gemerkt und nach der Navigation dort fortgesetzt.
+ */
+async function fillIntoDom(tabId: number, values: FillValues): Promise<FillResult> {
+  await ensureContentScript(tabId);
+  const filled = await sendTabMessage<FillResult>(tabId, { type: 'FILL_INTO_DOM', ...values });
+  const rest: FillValues = {
+    ...(!filled.username && values.username ? { username: values.username } : {}),
+    ...(!filled.password && values.password ? { password: values.password } : {}),
+    ...(!filled.totp && values.totp ? { totp: values.totp } : {}),
+  };
+  if (Object.keys(rest).length === 0) await clearPendingFill(tabId);
+  else await rememberPendingFill(tabId, rest);
+  return filled;
+}
+
+/** Nach einer Navigation: offenen Fill-Auftrag des Tabs im neuen Dokument fortsetzen. */
+export async function resumePendingFill(tabId: number): Promise<void> {
+  const pending = await takePendingFill(tabId);
+  if (!pending) return;
+  try {
+    await fillIntoDom(tabId, pending); // merkt sich selbst, was noch offen ist
+  } catch {
+    // Seite nicht erreichbar (geschützt, kein activeTab) → Auftrag verfällt.
+    await clearPendingFill(tabId);
+  }
 }
 
 /** Für Kontextmenü + Shortcut: besten Treffer für den aktiven Tab füllen. */

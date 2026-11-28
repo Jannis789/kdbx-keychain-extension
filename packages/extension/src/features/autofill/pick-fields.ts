@@ -3,8 +3,9 @@
  * Das Content-Script beschreibt DOM-Inputs als `FieldDescriptor`; die
  * Feldauswahl läuft hier und ist damit ohne Browser testbar.
  *
- * Regel (ADR-006): niemals still füllen — nur bei User-Intent, und nur mit
- * Passwort-Feld als Anker. Ohne Anker wird nichts ausgefüllt.
+ * Regel (ADR-006): niemals still füllen — nur bei User-Intent. Anker ist das
+ * Passwort-Feld; fehlt es (erster Schritt eines zweistufigen Logins), wird nur
+ * bei starkem Signal allein der Benutzername gefüllt.
  */
 
 export interface FieldDescriptor {
@@ -30,6 +31,21 @@ const USERNAME_NEGATIVE =
 const OTP_HINT =
   /otp|totp|2fa|two[-_ ]?factor|authenticator|verification.{0,6}code|one[-_ ]?time|\bcode\b/i;
 
+/** Wie plausibel ist `f` ein Benutzername/E-Mail-Feld? (0 = unbrauchbar) */
+function usernameScore(f: FieldDescriptor, index: number, passwordIndex: number | null): number {
+  if (f.kind !== 'text' && f.kind !== 'email' && f.kind !== 'tel') return 0;
+  const hay = [f.id, f.name, f.placeholder, f.ariaLabel].filter(Boolean).join(' ');
+  let score = 0;
+  const ac = (f.autocomplete ?? '').toLowerCase();
+  if (ac.includes('username')) score += 6;
+  else if (ac.includes('email')) score += 5;
+  if (USERNAME_HINT.test(hay)) score += 3;
+  if (USERNAME_NEGATIVE.test(hay)) score -= 5;
+  if (f.kind === 'email') score += 2;
+  if (passwordIndex !== null && index < passwordIndex) score += 2; // steht davor
+  return score;
+}
+
 export function pickLoginFields(fields: readonly FieldDescriptor[]): PickResult {
   const visible = fields.map((f, i) => ({ f, i })).filter(({ f }) => f.visible);
 
@@ -43,29 +59,22 @@ export function pickLoginFields(fields: readonly FieldDescriptor[]): PickResult 
       passwordIndex = i;
     }
   }
-  if (passwordIndex === null) {
-    return { usernameIndex: null, passwordIndex: null, otpIndex: null };
-  }
-
-  // Username: bester sichtbarer Text-Kandidat.
+  // Username: bester sichtbarer Text-Kandidat. Ohne Passwort-Feld (erster
+  // Schritt eines zweistufigen Logins, z. B. Google „identifier") braucht es
+  // ein *starkes* Signal (≥ 5: autocomplete=username/email oder Typ email) —
+  // damit ein Suchfeld auf einer Startseite nichts abbekommt.
   let bestIndex: number | null = null;
-  let bestScore = 0;
+  let bestScore = passwordIndex === null ? 4 : 0;
   for (const { f, i } of visible) {
     if (i === passwordIndex) continue;
-    if (f.kind !== 'text' && f.kind !== 'email' && f.kind !== 'tel') continue;
-    let score = 0;
-    const ac = (f.autocomplete ?? '').toLowerCase();
-    if (ac.includes('username')) score += 6;
-    else if (ac.includes('email')) score += 5;
-    const hay = [f.id, f.name, f.placeholder, f.ariaLabel].filter(Boolean).join(' ');
-    if (USERNAME_HINT.test(hay)) score += 3;
-    if (USERNAME_NEGATIVE.test(hay)) score -= 5;
-    if (f.kind === 'email') score += 2;
-    if (i < passwordIndex) score += 2; // Username steht typischerweise vorm Passwort
+    const score = usernameScore(f, i, passwordIndex);
     if (score > bestScore) {
       bestScore = score;
       bestIndex = i;
     }
+  }
+  if (passwordIndex === null) {
+    return { usernameIndex: bestIndex, passwordIndex: null, otpIndex: null };
   }
 
   // OTP-Zweitfeld (optional, z. B. bei Login mit 2FA-Step auf derselben Seite).

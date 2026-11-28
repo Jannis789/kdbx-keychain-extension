@@ -15,3 +15,6 @@ out/
 
 # OS/Misc
 .DS_Store
+
+# Test-Artefakt des DOM-Harness (scripts/test-autofill-dom.sh kopiert es)
+packages/extension/test/autofill/content.js

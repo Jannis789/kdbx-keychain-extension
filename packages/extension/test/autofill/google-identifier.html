@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <title>Google Sign-in — Schritt 1 (Nachbau)</title>
+  </head>
+  <body>
+    <!-- Attribute von accounts.google.com/v3/signin/identifier (2026-11-27 abgerufen):
+         identifier-Feld, dazu zwei Fallen derselben Seite — ein aria-hidden
+         Passwortfeld (name="hiddenPassword", tabindex="-1") und das Captcha. -->
+    <main id="stage">
+      <h1>Anmelden</h1>
+      <form id="form" method="get" action="google-password.html">
+        <label>E-Mail oder Telefon
+          <input type="text" autocomplete="username webauthn" aria-label="Email or phone" name="identifier" id="identifierId" />
+        </label>
+        <input type="password" name="hiddenPassword" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;top:0" />
+        <input type="text" autocomplete="off" aria-label="Type the text you hear or see" name="ca" id="ca" />
+        <button type="button" id="next">Weiter</button>
+      </form>
+    </main>
+
+    <script src="harness.js"></script>
+    <script src="content.js"></script>
+    <script>
+      const { check, fill, log, val, scenario } = window.__kdbx;
+
+      if (scenario === 'google-nav') {
+        // Navigations-Fall: Schritt 2 liegt in einem NEUEN Dokument. Was offen
+        // bleibt, merkt sich der Background (hier: sessionStorage) — genau der
+        // Vertrag von resolvePendingFill() im Router.
+        const r = fill({ username: 'jannis@example.org', password: 'geheim-123' });
+        check('schritt1-benutzername', val('#identifierId') === 'jannis@example.org', val('#identifierId'));
+        check('schritt1-falle-leer', val('[name=hiddenPassword]') === '');
+        check('schritt1-captcha-leer', val('#ca') === '');
+        check('schritt1-pending', r.pending === true, r);
+        window.__kdbx.store.set('kdbx.fill.1', { password: 'geheim-123' });
+        window.__kdbx.after(300, () => { location.href = 'google-password.html?scenario=google-nav-step2'; });
+      } else if (scenario === 'typed') {
+        // Mensch war schneller: was schon im Feld steht, wird nie überschrieben.
+        document.getElementById('identifierId').value = 'schon-getippt';
+        const r = fill({ username: 'jannis@example.org', password: 'geheim-123' });
+        check('benutzer-nicht-ueberschrieben', val('#identifierId') === 'schon-getippt', val('#identifierId'));
+        check('kein-erfolg-gemeldet', r.username === false, r);
+        window.__kdbx.after(300, () => window.__kdbx.summary());
+      } else {
+        // SPA-Fall: „Weiter" tauscht den DOM aus, gleiche Seite, neues Feld.
+        const r = fill({ username: 'jannis@example.org', password: 'geheim-123' });
+        check('schritt1-benutzername', val('#identifierId') === 'jannis@example.org', val('#identifierId'));
+        check('schritt1-falle-leer', val('[name=hiddenPassword]') === '');
+        check('schritt1-captcha-leer', val('#ca') === '');
+        check('schritt1-pending', r.pending === true, r);
+
+        window.__kdbx.after(600, () => {
+          // Schritt 2 wird eingehängt (wie ein Re-Render des Flows).
+          document.getElementById('stage').innerHTML = `
+            <h1>Willkommen</h1>
+            <div id="pw-step">
+              <input type="password" autocomplete="current-password" name="Passwd" id="password" aria-label="Enter your password" />
+              <input type="password" name="hiddenPassword" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;top:0" />
+              <button type="button">Weiter</button>
+            </div>`;
+        });
+
+        window.__kdbx.after(1_600, () => {
+          check('schritt2-passwort', val('#password') === 'geheim-123', val('#password'));
+          check('schritt2-falle-leer', val('#pw-step [name=hiddenPassword]') === '');
+          window.__kdbx.after(400, () => { window.__kdbx.summary(); log('done'); });
+        });
+      }
+    </script>
+  </body>
+</html>

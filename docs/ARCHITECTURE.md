@@ -126,6 +126,24 @@ Eigener Content-Script-Ansatz statt iframe-Injection:
 3. Bedienwege: Kontextmenü auf Eingabefeldern, Shortcut (Ctrl+Shift+L), Popup.
 4. Local-first: kein Scanning ohne User-Intent.
 
+**Amendment (2026-11-28) — mehrstufige Logins.** Anmelde-Flows sind asynchron
+und mehrstufig: Google zeigt auf `accounts.google.com/v3/signin/identifier` nur
+`name="identifier"` (plus eine `aria-hidden`-Falle `name="hiddenPassword"`),
+Twitch/YouTube mounten ihre Formulare erst nach der Hydration. Ein Fill ist
+deshalb ein **Auftrag**, kein Einzelaufruf: `FILL_INTO_DOM` füllt, was jetzt da
+ist, und beobachtet den DOM (MutationObserver + 500 ms-Poll) bis alles geliefert
+ist oder 35 s um sind. Bleibt etwas offen, merkt der Background es sich pro Tab
+(`storage.session`, TTL 60 s) und setzt es nach der Navigation via
+`tabs.onUpdated` im neuen Dokument fort. Regeln: nur leere Felder beschreiben
+(nie Getipptes überschreiben), `aria-hidden`/`tabindex="-1"` gilt als
+unsichtbar, und der Benutzername allein wird nur bei starkem Signal gefüllt
+(`autocomplete=username|email`), damit Suchfelder nichts abbekommen.
+
+*Test:* `scripts/test-autofill-dom.sh` fährt das echte `content.js` in Firefox
+gegen Nachbauten der drei Flows (Attribute von der echten Google-Seite) —
+Szenarien `google-identity`, `google-nav` (Navigation), `typed` (Mensch war
+schneller), `twitch` (spätes Mount + React-Input-Events), `youtube-modal`.
+
 ### ADR-007 — Keys & Secrets (Amendment 2026-11-26: App-Secret)
 - In diesem Repo stehen **nur Platzhalter** (`__DROPBOX_APP_KEY__`), ersetzt beim
   Build aus der agenix-entschlüsselten Env (`DROPBOX_APP_KEY`) — siehe

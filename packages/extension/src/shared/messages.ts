@@ -37,6 +37,15 @@ export interface FillResult {
   username: boolean;
   password: boolean;
   totp: boolean;
+  /** Noch nicht alles gefüllt — der Auftrag bleibt im Tab offen (mehrstufiger Login). */
+  pending: boolean;
+}
+
+/** Feldwerte fürs Content-Script (auch: offener Auftrag über eine Navigation). */
+export interface FillValues {
+  username?: string;
+  password?: string;
+  totp?: string;
 }
 
 export type TotpInfo = { code: string; remainingSeconds: number };
@@ -67,7 +76,6 @@ export type RuntimeMessage =
   | { type: 'SET_SETTINGS'; patch: Partial<Settings> }
   | { type: 'GET_DROPBOX_APP' }
   | { type: 'SET_DROPBOX_APP'; appKey: string; appSecret: string }
-  /** Nur Content-Script (via chrome.tabs.sendMessage) — Router lehnt ab. */
   | { type: 'FILL_INTO_DOM'; username?: string; password?: string; totp?: string };
 
 export interface RuntimeResponse<T = unknown> {
