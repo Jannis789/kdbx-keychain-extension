@@ -9,7 +9,13 @@ export * from './model/settings';
 export * from './model/unlock';
 export * from './ports/database';
 export * from './ports/cloud';
-export { DropboxCloud, buildAuthUrl, exchangeCode, generatePkce } from './adapters/dropbox';
+export {
+  DropboxCloud,
+  buildAuthUrl,
+  parseAuthRedirect,
+  randomState,
+} from './adapters/dropbox';
+export type { AccessToken, DropboxOptions } from './adapters/dropbox';
 export {
   KdbxDatabase,
   KdbxDatabasePort,

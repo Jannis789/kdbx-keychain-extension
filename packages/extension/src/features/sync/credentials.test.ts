@@ -1,56 +1,35 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import {
-  hasResolvedAppKey,
-  loadDropboxAppConfig,
-  resolvedAppKey,
-  resolvedAppSecret,
-  resolvedRefreshToken,
-  resolvedRemotePath,
-} from './credentials';
+import { DEFAULT_DROPBOX_APP_KEY } from './dropbox-app';
+import { hasResolvedAppKey, loadDropboxAppConfig, resolvedAppKey, resolvedRemotePath } from './credentials';
 
-const STORAGE_KEY = 'kdbx.dropboxApp';
-
-/** Minimal-attrappe: managed im Callback-Stil, local im Promise-Stil (wie im Code). */
-function stubChrome(managed: Record<string, unknown>, local: Record<string, unknown>): void {
+/** Minimal-attrappe für chrome.storage.managed (Callback-Stil, wie im Code). */
+function stubManaged(managed: Record<string, unknown>): void {
   (globalThis as unknown as { chrome: unknown }).chrome = {
     runtime: { lastError: undefined },
     storage: {
       managed: { get: (_keys: string[], cb: (r: Record<string, unknown>) => void) => cb(managed) },
-      local: { get: async () => local },
     },
   };
 }
 
-describe('loadDropboxAppConfig + Resolution (ADR-012)', () => {
-  beforeEach(() => stubChrome({}, {}));
+describe('Dropbox-App-Key (ADR-007/ADR-012)', () => {
+  beforeEach(() => stubManaged({}));
 
-  it('Options-Pflege schlägt Host-Deploy; leeres Feld fällt zurück', async () => {
-    stubChrome(
-      { appKey: 'host-key', appSecret: 'host-secret', refreshToken: 'rt-host', remotePath: '/h.kdbx' },
-      { [STORAGE_KEY]: { appKey: 'local-key', appSecret: '' } },
-    );
+  it('ohne Host-Deploy gilt der Build-Default — der Nutzer trägt nichts ein', async () => {
     await loadDropboxAppConfig();
-    expect(resolvedAppKey()).toBe('local-key');
-    expect(resolvedAppSecret()).toBe('host-secret');
+    expect(resolvedAppKey()).toBe(DEFAULT_DROPBOX_APP_KEY);
     expect(hasResolvedAppKey()).toBe(true);
   });
 
-  it('refreshToken/remotePath kommen ausschließlich vom Host', async () => {
-    stubChrome(
-      { appKey: '', appSecret: '', refreshToken: 'rt-host', remotePath: '/h.kdbx' },
-      { [STORAGE_KEY]: { appKey: 'local-key', appSecret: 'local-secret' } },
-    );
+  it('Host-Deploy überschreibt den Default (ADR-012)', async () => {
+    stubManaged({ appKey: 'host-key', remotePath: '/h.kdbx' });
     await loadDropboxAppConfig();
-    expect(resolvedRefreshToken()).toBe('rt-host');
+    expect(resolvedAppKey()).toBe('host-key');
     expect(resolvedRemotePath()).toBe('/h.kdbx');
   });
 
-  it('ohne beides: leer, kein App-Key', async () => {
+  it('remotePath kommt ausschließlich vom Host', async () => {
     await loadDropboxAppConfig();
-    expect(resolvedAppKey()).toBe('');
-    expect(resolvedAppSecret()).toBe('');
-    expect(resolvedRefreshToken()).toBe('');
     expect(resolvedRemotePath()).toBe('');
-    expect(hasResolvedAppKey()).toBe(false);
   });
 });

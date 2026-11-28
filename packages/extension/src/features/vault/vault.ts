@@ -36,7 +36,12 @@ import type {
   TotpInfo,
 } from '../../shared/messages';
 import type { AlarmScheduler, CloudFactory, KVStore } from './ports';
-import { DEFAULT_SETTINGS, mergeSettings, type Settings } from '@kdbx-keychain/core';
+import {
+  DEFAULT_SETTINGS,
+  mergeSettings,
+  type AccessToken,
+  type Settings,
+} from '@kdbx-keychain/core';
 
 export interface VaultDeps {
   session: KVStore;
@@ -47,7 +52,13 @@ export interface VaultDeps {
   /** ADR-012: Dropbox-Credentials-Cache muss vor erster Factory-Nutzung geladen sein. */
   ready?: Promise<void>;
   /** ADR-012: Host-Defaults aus Managed — erst NACH `ready` auswerten! */
-  seed?: () => { refreshToken: string; remotePath: string };
+  seed?: () => { remotePath: string };
+  /**
+   * Passive Re-Autorisierung (launchWebAuthFlow interactive:false, ADR-007):
+   * erneuert einen abgelaufenen Access-Token ohne UI. Nur die Extension kann
+   * das liefern — Tests faken es.
+   */
+  reauthorize?: () => Promise<AccessToken>;
   now?(): number;
 }
 
@@ -83,7 +94,13 @@ const KEY = {
   rev: 'kdbx.rev',
   lastSync: 'kdbx.lastSyncAt',
   settings: 'kdbx.settings',
-  token: 'kdbx.refreshToken',
+  /**
+   * Access-Token des impliziten Grants (ADR-007) — **nur** in storage.session:
+   * er lebt ~4 h, ein SW-Neustart überlebt ihn, ein Browser-Neustart nicht.
+   * Kein refresh_token: abgelaufen wird passiv re-autorisiert.
+   */
+  token: 'kdbx.accessToken',
+  tokenExp: 'kdbx.accessTokenExpiresAt',
   dirty: 'kdbx.dirty',
   keyfile: 'kdbx.keyfile',
 } as const;
@@ -110,7 +127,10 @@ export class Vault {
   private db: UnlockedDatabase | null = null;
   private settings: Settings = DEFAULT_SETTINGS;
   private rev = '';
-  private refreshToken = '';
+  /** Access-Token des impliziten Grants (ADR-007) — nur in storage.session. */
+  private accessToken = '';
+  /** Ablaufzeitpunkt des Access-Tokens (ms seit Epoch). */
+  private tokenExpiresAt = 0;
   /**
    * Letzte Bestätigung, dass der lokale Stand der Remote-Stand ist. Ein Poll
    * mit unveränderter rev zählt mit — aber nur im RAM, damit das 5s-Polling
@@ -140,8 +160,9 @@ export class Vault {
   private async doInit(): Promise<void> {
     await this.deps.ready;
     // Host-Seed (ADR-012): Managed-Defaults ersetzen die alte Build-Injection —
-    // remotePath als Settings-Default, Token nur beim Erst-Import.
-    const seed = this.deps.seed?.() ?? { refreshToken: '', remotePath: '' };
+    // remotePath als Settings-Default. Einen Token gibt es dort nicht mehr:
+    // den erzeugt ausschließlich der OAuth-Flow (ADR-007).
+    const seed = this.deps.seed?.() ?? { remotePath: '' };
     const defaults: Settings = seed.remotePath
       ? { ...DEFAULT_SETTINGS, remotePath: seed.remotePath }
       : DEFAULT_SETTINGS;
@@ -150,12 +171,10 @@ export class Vault {
       (await this.deps.local.get(KEY.settings)) as Partial<Settings> | undefined ?? {},
     );
     this.rev = ((await this.deps.local.get(KEY.rev)) as string | undefined) ?? '';
-    this.refreshToken = ((await this.deps.local.get(KEY.token)) as string | undefined) ?? '';
-    // Host-Seed (ADR-012): Refresh-Token aus Managed — nur Erst-Import.
-    if (!this.refreshToken && seed.refreshToken) {
-      this.refreshToken = seed.refreshToken;
-      await this.deps.local.set(KEY.token, this.refreshToken);
-    }
+    // Access-Token aus der Session (überlebt SW-Neustarts, nicht den Browser).
+    this.accessToken = ((await this.deps.session.get(KEY.token)) as string | undefined) ?? '';
+    this.tokenExpiresAt =
+      ((await this.deps.session.get(KEY.tokenExp)) as number | undefined) ?? 0;
     this.lastSyncAt =
       ((await this.deps.local.get(KEY.lastSync)) as number | null | undefined) ?? null;
     this.dirty = (await this.deps.local.get(KEY.dirty)) === true;
@@ -215,7 +234,7 @@ export class Vault {
 
   async syncInfo(): Promise<SyncInfo> {
     return {
-      connected: this.refreshToken !== '' && this.cloud() !== null,
+      connected: this.accessToken !== '' && this.cloud() !== null,
       rev: this.rev,
       dirty: this.db !== null && this.dirty,
       lastSyncAt: this.lastSyncAt,
@@ -464,17 +483,44 @@ export class Vault {
   }
 
   private cloud(): CloudPort | null {
-    if (!this.refreshToken) return null;
+    if (!this.accessToken) return null;
     if (!this.cloudInstance) {
       this.cloudInstance = this.deps.cloudFactory({
-        refreshToken: this.refreshToken,
-        onTokenRefreshed: (t) => {
-          this.refreshToken = t;
-          void this.deps.local.set(KEY.token, t);
-        },
+        getToken: () => this.currentToken(),
+        refreshToken: () => this.renewToken(),
       });
     }
     return this.cloudInstance;
+  }
+
+  /** Gültiger Access-Token; abgelaufen → passive Re-Autorisierung (ohne UI). */
+  private async currentToken(): Promise<string> {
+    if (this.accessToken && this.now() < this.tokenExpiresAt - 60_000) return this.accessToken;
+    return this.renewToken();
+  }
+
+  private async renewToken(): Promise<string> {
+    const reauthorize = this.deps.reauthorize;
+    if (!reauthorize) throw new Error('Dropbox-Verbindung abgelaufen — bitte neu verbinden.');
+    let token: AccessToken;
+    try {
+      token = await reauthorize();
+    } catch (e) {
+      throw new Error(`Dropbox-Verbindung abgelaufen — bitte neu verbinden (${errText(e)})`);
+    }
+    await this.setAccessToken(token);
+    return token.accessToken;
+  }
+
+  /** Ergebnis des OAuth-Flows (ADR-007): Token nur in der Session, nie auf Platte. */
+  async setAccessToken(token: AccessToken): Promise<void> {
+    await this.init();
+    this.accessToken = token.accessToken;
+    this.tokenExpiresAt = this.now() + token.expiresInSeconds * 1000;
+    this.cloudInstance = null;
+    this.lastError = null;
+    await this.deps.session.set(KEY.token, this.accessToken);
+    await this.deps.session.set(KEY.tokenExp, this.tokenExpiresAt);
   }
 
   /** ADR-012: nach Credential-Änderung Cloud-Instanz verwerfen (neu gebaut). */
@@ -658,18 +704,12 @@ export class Vault {
     return cloud.listFiles(suffixes);
   }
 
-  async setRefreshToken(token: string): Promise<void> {
-    await this.init();
-    this.refreshToken = token.trim();
-    this.cloudInstance = null;
-    this.lastError = null;
-    await this.deps.local.set(KEY.token, this.refreshToken);
-  }
-
   async disconnect(): Promise<void> {
     await this.init();
-    this.refreshToken = '';
+    this.accessToken = '';
+    this.tokenExpiresAt = 0;
     this.cloudInstance = null;
-    await this.deps.local.set(KEY.token, '');
+    await this.deps.session.remove(KEY.token);
+    await this.deps.session.remove(KEY.tokenExp);
   }
 }

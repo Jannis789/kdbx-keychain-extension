@@ -2,13 +2,15 @@
  * Options-Seite: Dropbox-Verbindung, Dateien, Auto-Lock.
  *
  * Aufbau = Reihenfolge der Einrichtung: erst die Verbindung, dann die Dateien,
- * dann der Rest. Alles Seltene (Redirect-URI, Code-Flow, Token-Import,
- * App-Zugang, freie Pfade) steckt in `<details>` — die Seite zeigt im Alltag
- * nur, was man wirklich anfasst.
+ * dann der Rest. Alles Seltene (Redirect-URI, freie Pfade) steckt in
+ * `<details>` — die Seite zeigt im Alltag nur, was man wirklich anfasst.
+ *
+ * Dropbox verbindet sich in EINEM Klick (impliziter Grant, ADR-007): der
+ * App-Key steckt im Build, es gibt keinen Code zum Einfügen und keinen
+ * Refresh-Token zu importieren — genau wie bei Tusk.
  *
  * KDBX und Keyfile sind bewusst unterschiedlich: die KDBX ist abgeglichen
- * (rev-basiert, ADR-005), das Keyfile ist ein One-Shot-Download beim
- * Entsperren und liegt ausschließlich in storage.session.
+ * (rev-basiert, ADR-005), das Keyfile wird einmal importiert und bleibt lokal.
  */
 import type { RemoteFile } from '@kdbx-keychain/core';
 import { encodeBase64 } from '../../shared/base64';
@@ -25,10 +27,6 @@ const remotePathIn = $<HTMLInputElement>('set-remotepath');
 const pickIn = $<HTMLSelectElement>('pick-remotepath');
 const keyFileIn = $<HTMLInputElement>('pick-keyfile');
 const keyfileStateEl = $('keyfile-state');
-const tokenIn = $<HTMLTextAreaElement>('refresh-token');
-const codeIn = $<HTMLInputElement>('auth-code');
-const appKeyIn = $<HTMLInputElement>('set-appkey');
-const appSecretIn = $<HTMLInputElement>('set-appsecret');
 const toastEl = $('toast');
 
 let toastTimer: number | undefined;
@@ -89,70 +87,6 @@ $('btn-disconnect').addEventListener('click', async () => {
     const res = await callBackground<{ snapshot: Snapshot }>({ type: 'DISCONNECT_DROPBOX' });
     applySnapshot(res.snapshot);
     toast('Verbindung getrennt');
-  } catch (e) {
-    toast(errorText(e));
-  }
-});
-
-$('btn-code-start').addEventListener('click', async () => {
-  try {
-    await callBackground<{ url: string }>({ type: 'DROPBOX_CODE_START' });
-    toast('Tab geöffnet — nach der Freigabe den Code einfügen');
-  } catch (e) {
-    toast(errorText(e));
-  }
-});
-
-$('btn-code-finish').addEventListener('click', async () => {
-  try {
-    const res = await callBackground<{ snapshot: Snapshot }>({
-      type: 'DROPBOX_CODE_FINISH',
-      code: codeIn.value.trim(),
-    });
-    applySnapshot(res.snapshot);
-    codeIn.value = '';
-    await refreshFileLists();
-    toast('Mit Dropbox verbunden');
-  } catch (e) {
-    toast(errorText(e));
-  }
-});
-
-$('btn-token').addEventListener('click', async () => {
-  try {
-    // rclone.conf speichert {"access_token":…,"refresh_token":…} als token=JSON
-    let raw = tokenIn.value.trim();
-    if (raw.startsWith('{')) {
-      try {
-        const parsed = JSON.parse(raw) as { refresh_token?: string };
-        raw = parsed.refresh_token ?? raw;
-      } catch {
-        // nicht-JSON → Rohwert verwenden
-      }
-    }
-    const res = await callBackground<{ snapshot: Snapshot }>({
-      type: 'SET_REFRESH_TOKEN',
-      refreshToken: raw,
-    });
-    applySnapshot(res.snapshot);
-    tokenIn.value = '';
-    await refreshFileLists();
-    toast('Refresh-Token übernommen');
-  } catch (e) {
-    toast(errorText(e));
-  }
-});
-
-$('btn-app').addEventListener('click', async () => {
-  try {
-    // Leere Felder = „nicht gesetzt" → Host-Deploy (managed) greift wieder.
-    const res = await callBackground<{ snapshot: Snapshot }>({
-      type: 'SET_DROPBOX_APP',
-      appKey: appKeyIn.value.trim(),
-      appSecret: appSecretIn.value.trim(),
-    });
-    applySnapshot(res.snapshot);
-    toast('Dropbox-Zugang übernommen');
   } catch (e) {
     toast(errorText(e));
   }
@@ -285,12 +219,7 @@ autolockIn.addEventListener('change', async () => {
   try {
     const snap = await callBackground<Snapshot>({ type: 'LOCK_STATE' });
     applySnapshot(snap);
-    const app = await callBackground<{ appKey: string; appSecret: string }>({
-      type: 'GET_DROPBOX_APP',
-    });
-    appKeyIn.value = app.appKey;
-    appSecretIn.value = app.appSecret;
-    $('redirect-uri').textContent = chrome.identity.getRedirectURL();
+    $('redirect-uri').textContent = chrome.identity.getRedirectURL('dropbox');
     if (snap.sync.connected) await refreshFileLists().catch(() => {});
   } catch (e) {
     toast(errorText(e));

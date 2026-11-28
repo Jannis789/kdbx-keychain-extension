@@ -76,11 +76,8 @@ export type RuntimeMessage =
   /** Poll: prüft nur die Remote-rev und lädt bei Abweichung. */
   | { type: 'SYNC_POLL' }
   | { type: 'CONFLICT_RESOLVE'; mode: 'push' | 'pull' }
+  /** OAuth (impliziter Grant): der eine Klick, danach liegt der Token in der Session. */
   | { type: 'CONNECT_DROPBOX' }
-  /** Ohne Redirect-URI: Tab öffnen, Dropbox zeigt den Code an. */
-  | { type: 'DROPBOX_CODE_START' }
-  | { type: 'DROPBOX_CODE_FINISH'; code: string }
-  | { type: 'SET_REFRESH_TOKEN'; refreshToken: string }
   | { type: 'DISCONNECT_DROPBOX' }
   | { type: 'SET_SETTINGS'; patch: Partial<Settings> }
   /** Datei-Auswahl (Options): Dateien im Dropbox-App-Scope nach Endung. */
@@ -88,8 +85,6 @@ export type RuntimeMessage =
   /** Options: Keyfile-Datei importieren (Kopie bleibt lokal, wird nie übertragen). */
   | { type: 'IMPORT_KEYFILE'; name: string; b64: string }
   | { type: 'CLEAR_KEYFILE' }
-  | { type: 'GET_DROPBOX_APP' }
-  | { type: 'SET_DROPBOX_APP'; appKey: string; appSecret: string }
   | { type: 'FILL_INTO_DOM'; username?: string; password?: string; totp?: string };
 
 export interface RuntimeResponse<T = unknown> {

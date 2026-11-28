@@ -13,22 +13,15 @@ import {
   hasResolvedAppKey,
   loadDropboxAppConfig,
   resolvedAppKey,
-  resolvedAppSecret,
-  resolvedRefreshToken,
   resolvedRemotePath,
 } from './features/sync/credentials';
+import { reauthorizeDropbox } from './features/sync/oauth';
 import type { RuntimeMessage } from './shared/messages';
 
-const cloudFactory: CloudFactory = ({ refreshToken, onTokenRefreshed }) => {
-  // ADR-012: Options-Pflege schlägt Build-Injection (dropbox-config-Resolution).
+const cloudFactory: CloudFactory = ({ getToken, refreshToken }) => {
+  // Der App-Key ist der Build-Default (ADR-007), Managed kann ihn überschreiben.
   if (!hasResolvedAppKey()) return null;
-  const appSecret = resolvedAppSecret();
-  return new DropboxCloud({
-    appKey: resolvedAppKey(),
-    ...(appSecret ? { appSecret } : {}),
-    refreshToken,
-    onTokenRefreshed: (t) => onTokenRefreshed(t.refreshToken),
-  });
+  return new DropboxCloud({ getToken, refreshToken });
 };
 
 const vault = new Vault({
@@ -40,7 +33,10 @@ const vault = new Vault({
   // Credentials laden, BEVOR init()/cloudFactory greift (Reihenfolge-Garantie).
   ready: loadDropboxAppConfig(),
   // Host-Seed (ADR-012): erst NACH `ready` auslesen — der Cache ist dann voll.
-  seed: () => ({ refreshToken: resolvedRefreshToken(), remotePath: resolvedRemotePath() }),
+  seed: () => ({ remotePath: resolvedRemotePath() }),
+  // Abgelaufener Access-Token (~4 h) wird still erneuert — nur die Extension
+  // kennt chrome.identity (ADR-007, Tusk-Modell).
+  reauthorize: reauthorizeDropbox,
 });
 
 const route = createRouter(vault);

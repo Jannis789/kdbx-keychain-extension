@@ -15,7 +15,12 @@ export interface AlarmScheduler {
   clear(name: string): Promise<void>;
 }
 
+/**
+ * Baut den Cloud-Adapter. Der Vault liefert die Token-Quellen als Callbacks:
+ * `getToken` gibt den gültigen Access-Token (verlängert bei Ablauf passiv),
+ * `refreshToken` erzwingt eine passive Re-Autorisierung (401-Pfad).
+ */
 export type CloudFactory = (opts: {
-  refreshToken: string;
-  onTokenRefreshed(refreshToken: string): void;
+  getToken(): Promise<string>;
+  refreshToken(): Promise<string>;
 }) => CloudPort | null;

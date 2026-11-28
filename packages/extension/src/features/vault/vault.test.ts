@@ -27,7 +27,8 @@ const K = {
   bytes: 'kdbx.bytes',
   cache: 'kdbx.cache',
   rev: 'kdbx.rev',
-  token: 'kdbx.refreshToken',
+  token: 'kdbx.accessToken',
+  tokenExp: 'kdbx.accessTokenExpiresAt',
   dirty: 'kdbx.dirty',
 } as const;
 
@@ -198,9 +199,10 @@ function makeFixture(opts: { cloud?: FakeCloud; keyfile?: Uint8Array } = {}) {
     port: new FakePort(MASTER, opts.keyfile),
     cloudFactory: factory,
   };
-  // Refresh-Token vorab setzen, damit der Sync-Pfad mitläuft (Tests ohne
-  // Dropbox-Fokus können ihn via disconnect() entfernen).
-  void local.set(K.token, 'tok');
+  // Access-Token vorab in die Session legen, damit der Sync-Pfad mitläuft
+  // (Tests ohne Dropbox-Fokus können ihn via disconnect() entfernen).
+  void session.set(K.token, 'at-test');
+  void session.set(K.tokenExp, Number.MAX_SAFE_INTEGER);
   const vault = new Vault({ ...deps, now: () => t });
   return {
     vault,
@@ -282,7 +284,7 @@ describe('Vault — Unlock/Lock (ADR-004)', () => {
   it('ohne Cache lädt Unlock die DB aus der Cloud und speichert rev + Cache', async () => {
     const cloud = new FakeCloud('rX', FakeDb.serialize('remote-seed', { re: { title: 'Remote Entry' } }));
     const f = makeFixture({ cloud });
-    await f.vault.setRefreshToken('tok');
+    await f.vault.setAccessToken({ accessToken: 'at-test', expiresInSeconds: 14_400 });
     await f.vault.unlock(MASTER);
 
     const entries = await f.vault.list();
@@ -476,6 +478,37 @@ describe('Vault — Sync (ADR-005)', () => {
     await f.vault.unlock(MASTER);
     expect((await f.vault.snapshot()).sync.connected).toBe(false);
     await expect(f.vault.push()).rejects.toThrow(/verbunden/i);
+  });
+
+  it('abgelaufener Access-Token wird passiv erneuert — ohne Nutzerklick (ADR-007)', async () => {
+    const cloud = new FakeCloud('r1', FakeDb.serialize('s1', { e1: { title: 'Demo' } }));
+    const f = makeFixture({ cloud });
+    await f.session.set(K.tokenExp, 0); // Token gilt als abgelaufen
+    let renewals = 0;
+    let getToken: (() => Promise<string>) | undefined;
+    const vault = new Vault({
+      ...f.deps,
+      cloudFactory: (opts) => {
+        getToken = opts.getToken;
+        return cloud;
+      },
+      now: () => 5_000,
+      reauthorize: async () => {
+        renewals += 1;
+        return { accessToken: 'at-new', expiresInSeconds: 14_400 };
+      },
+    });
+    await seedCache(f.local, 's1', { e1: { title: 'Demo' } });
+    await vault.unlock(MASTER);
+    await vault.syncInfo(); // baut die Cloud-Instanz → Callbacks stehen
+
+    // Abgelaufen → EINE passive Re-Autorisierung, danach ist der neue Token gültig.
+    expect(await getToken!()).toBe('at-new');
+    expect(await getToken!()).toBe('at-new');
+    expect(renewals).toBe(1);
+    expect(await f.session.get(K.token)).toBe('at-new');
+    // Kein refresh_token, kein Token auf der Platte: nur die Session kennt ihn.
+    expect(await f.local.get(K.token)).toBeUndefined();
   });
 });
 

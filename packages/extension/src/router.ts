@@ -11,13 +11,7 @@ import type {
   TotpInfo,
 } from './shared/messages';
 import { clearPendingFill, rememberPendingFill, takePendingFill } from './features/autofill/pending';
-import {
-  connectDropboxPkce,
-  dropboxRedirectUri,
-  finishDropboxCode,
-  startDropboxCode,
-} from './features/sync/oauth';
-import { dropboxAppConfig, saveDropboxAppConfig } from './features/sync/credentials';
+import { connectDropbox } from './features/sync/oauth';
 import { fetchKeyfileViaNative } from './features/unlock/native-keyfile';
 import {
   ensureContentScript,
@@ -168,20 +162,9 @@ export function createRouter(vault: Vault): Route {
           return ok({ snapshot: await vault.snapshot() });
         }
         case 'CONNECT_DROPBOX': {
-          await connectDropboxPkce(vault);
+          const token = await connectDropbox();
+          await vault.setAccessToken(token);
           await vault.pushBestEffort();
-          return ok({ snapshot: await vault.snapshot() });
-        }
-        case 'DROPBOX_CODE_START': {
-          return ok(await startDropboxCode());
-        }
-        case 'DROPBOX_CODE_FINISH': {
-          await finishDropboxCode(vault, message.code);
-          await vault.pushBestEffort();
-          return ok({ snapshot: await vault.snapshot() });
-        }
-        case 'SET_REFRESH_TOKEN': {
-          await vault.setRefreshToken(message.refreshToken);
           return ok({ snapshot: await vault.snapshot() });
         }
         case 'DISCONNECT_DROPBOX': {
@@ -201,22 +184,6 @@ export function createRouter(vault: Vault): Route {
         }
         case 'CLEAR_KEYFILE': {
           await vault.clearKeyfile();
-          return ok({ snapshot: await vault.snapshot() });
-        }
-        case 'GET_DROPBOX_APP': {
-          const cfg = dropboxAppConfig();
-          return ok({
-            appKey: cfg.appKey,
-            appSecret: cfg.appSecret,
-            redirectUri: dropboxRedirectUri(),
-          });
-        }
-        case 'SET_DROPBOX_APP': {
-          await saveDropboxAppConfig({
-            appKey: message.appKey,
-            appSecret: message.appSecret,
-          });
-          vault.invalidateCloud();
           return ok({ snapshot: await vault.snapshot() });
         }
         case 'FILL_INTO_DOM':

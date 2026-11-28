@@ -1,43 +1,32 @@
 /**
- * Dropbox-App-Credentials zur Laufzeit (ADR-012): die Options-Seite pflegt
- * App-Key/-Secret in chrome.storage.local, der Host liefert dieselben Werte
- * plus refreshToken/remotePath per chrome.storage.managed. Ein Cache bedient
- * die synchrone CloudFactory — geladen, bevor die Vault-Init läuft
- * (VaultDeps.ready).
+ * Dropbox-App-Credentials (ADR-007/ADR-012).
  *
- * Vertrauensgrenze (bewusst schmal): beide Quellen schreiben nur wir selbst —
- * `chrome.storage.local` über `saveDropboxAppConfig`, `chrome.storage.managed`
- * über die nix-Activation (`jq --arg` erzeugt immer Strings). Es gibt daher
- * weder Typ-Wiederherstellung beim Lesen noch Merge-Logik beim Schreiben:
- * falscher Inhalt ist ein Bug, der auffallen soll, kein Zustand, den wir
- * wegdefinieren (kein "defensive programming" als Fehler-Ersatz).
+ * Der App-Key gehört **zum Projekt** — er steht als Build-Default im Code,
+ * genau wie bei Tusk (`static_data.dropbox.client_id`). Er ist öffentlich:
+ * der implizite Grant kennt kein Secret, das man verstecken müsste. Ein
+ * Host-Deploy (`chrome.storage.managed`) kann ihn überschreiben; sonst gilt
+ * der Default.
  *
- * Whitespace schneidet die Options-Seite an ihren Eingabefeldern ab — dort
- * entsteht er (Zwischenablage), nicht hier.
+ * Kein Token hier: der Access-Token entsteht beim „Verbinden" (OAuth) und
+ * liegt in `storage.session` (Vault), nicht in der Konfiguration.
  */
-export interface DropboxAppConfig {
-  appKey: string;
-  appSecret: string;
-}
+import { DEFAULT_DROPBOX_APP_KEY } from './dropbox-app';
 
 /** Host-Deploy (nix/Enterprise-Policy): chrome.storage.managed. */
-export interface ManagedConfig extends DropboxAppConfig {
-  refreshToken: string;
+export interface ManagedConfig {
+  appKey: string;
   remotePath: string;
 }
 
-const STORAGE_KEY = 'kdbx.dropboxApp';
-const MANAGED_KEYS: (keyof ManagedConfig)[] = ['appKey', 'appSecret', 'refreshToken', 'remotePath'];
+const MANAGED_KEYS: (keyof ManagedConfig)[] = ['appKey', 'remotePath'];
 
-const EMPTY_APP: DropboxAppConfig = { appKey: '', appSecret: '' };
-const EMPTY_MANAGED: ManagedConfig = { ...EMPTY_APP, refreshToken: '', remotePath: '' };
+const EMPTY_MANAGED: ManagedConfig = { appKey: '', remotePath: '' };
 
-let cache: DropboxAppConfig = EMPTY_APP;
 let managed: ManagedConfig = EMPTY_MANAGED;
 
 export async function loadDropboxAppConfig(): Promise<void> {
-  // Host-Level zuerst (nix/Enterprise-Policy) — kein Managed-Deploy ist ein
-  // legitimer Zustand (ExtensionError des Browsers), kein Fehler.
+  // Kein Managed-Deploy ist ein legitimer Zustand (ExtensionError des
+  // Browsers), kein Fehler.
   const hostValues = await new Promise<Partial<ManagedConfig> | undefined>((resolve) => {
     chrome.storage.managed.get(MANAGED_KEYS, (res) => {
       void chrome.runtime.lastError;
@@ -45,34 +34,11 @@ export async function loadDropboxAppConfig(): Promise<void> {
     });
   });
   managed = { ...EMPTY_MANAGED, ...hostValues };
-
-  const stored = (await chrome.storage.local.get(STORAGE_KEY))[STORAGE_KEY] as
-    | DropboxAppConfig
-    | undefined;
-  cache = stored ?? EMPTY_APP;
 }
 
-export async function saveDropboxAppConfig(next: DropboxAppConfig): Promise<void> {
-  cache = next;
-  await chrome.storage.local.set({ [STORAGE_KEY]: next });
-}
-
-/** Gepflegter Stand ohne Host-Deploy — für die Options-Anzeige. */
-export function dropboxAppConfig(): DropboxAppConfig {
-  return cache;
-}
-
-/** Gestaffelt (ADR-012): Options-Pflege > Host-Deploy (managed). */
+/** Host-Deploy > Build-Default (ADR-012). */
 export function resolvedAppKey(): string {
-  return cache.appKey || managed.appKey;
-}
-
-export function resolvedAppSecret(): string {
-  return cache.appSecret || managed.appSecret;
-}
-
-export function resolvedRefreshToken(): string {
-  return managed.refreshToken;
+  return managed.appKey || DEFAULT_DROPBOX_APP_KEY;
 }
 
 export function resolvedRemotePath(): string {

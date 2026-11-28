@@ -173,40 +173,39 @@ gegen Nachbauten der drei Flows (Attribute von der echten Google-Seite) —
 Szenarien `google-identity`, `google-nav` (Navigation), `typed` (Mensch war
 schneller), `twitch` (spätes Mount + React-Input-Events), `youtube-modal`.
 
-### ADR-007 — Keys & Secrets (Amendment 2026-11-26: App-Secret)
-- In diesem Repo stehen **nur Platzhalter** (`__DROPBOX_APP_KEY__`), ersetzt beim
-  Build aus der agenix-entschlüsselten Env (`DROPBOX_APP_KEY`) — siehe
-  `scripts/build-extension.sh` (Quelle `/run/agenix/dropbox-keychain-env`).
-- **Amendment:** `DROPBOX_APP_SECRET` wird inzwischen ebenfalls injiziert und
-  beim `refresh_token`-Grant mitgesendet. Grund: unsere Dropbox-App ist
-  confidential — der Grant verlangt client_secret zwingend (empirisch: ohne
-  Secret → HTTP 400 „No auth function available", mit → 200). Das Secret liegt
-  bereits in agenix und landet nur im lokalen, git-ignoreden dist/-Artefakt.
-- **Chrome-ID gepinnt:** öffentlicher RSA-Key im Manifest (`key`-Feld — kein
-  Secret) → stabile Extension-ID `giaekmmanecjlcpifjmleemimokmeoka` →
-  OAuth-Redirect-URI `https://giaekmmanecjlcpifjmleemimokmeoka.chromiumapp.org/`
-  (einmalig in der Dropbox-App-Konsole eintragen). Fallback ohne App-Console-
-  Änderung: Refresh-Token in der Options-Seite importieren.
-- **Ohne Redirect-URI (empfohlen, Firefox):** Dropbox erlaubt beim Code-Flow
-  das *Weglassen* von `redirect_uri` — dann zeigt dropbox.com den Code an und
-  der Nutzer fügt ihn in den Options ein (`DROPBOX_CODE_START` /
-  `DROPBOX_CODE_FINISH`, PKCE-Verifier in `storage.session`). Keine Einträge in
-  der App-Konsole nötig; `exchangeCode` schickt dann ebenfalls kein
-  `redirect_uri` (sonst „Invalid redirect_uri").
-- **Firefox kennt kein ID-Pinning:** `identity.getRedirectURL()` liefert dort
-  `https://<profil-UUID>.extensions.allizom.org/` — die UUID ist pro Profil und
-  Add-on stabil, aber nicht vorhersagbar. Die Options-Seite zeigt die URI
-  kopierbar; pro Profil (bzw. neuem Dev-Profil) gehört sie einmal in die
-  App-Konsole. Dropbox prüft `redirect_uri` exakt, inklusive Schrägstrich —
-  Abweichung → „Invalid redirect_uri" im Auth-Fenster.
-- **Build-Defaults (entfernt, ADR-012):** die frühere Injection von
-  `DEFAULT_REMOTE_PATH`/`DROPBOX_REFRESH_TOKEN` (`src/shared/build-defaults.ts`)
-  ist weg — dieselben Defaults kommen jetzt aus dem Managed-Storage-Host-Deploy.
-  Master-Passwort + Keyfile bleiben bewusst nicht injizierbar (ADR-004).
-- `nixos-configuration/secrets/dropbox-keychain-env.age` (Format: export-Zeilen):
-  `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET`, `KDBX_TEST_PASSWORD`.
-- Die Test-kdbx liegt **nicht** im Repo; Passwort steht in agenix. Reale Datenbanken
-  berühren dieses Repo nie.
+### ADR-007 — Keys & Secrets (Amendment 2026-11-28: impliziter Grant wie Tusk)
+- **Der App-Key gehört zum Projekt.** Er steht als Konstante im Code
+  (`packages/extension/src/features/sync/dropbox-app.ts`,
+  `DEFAULT_DROPBOX_APP_KEY = '2fxu8791oc4wxyk'`) — genau wie Tusk seinen
+  `static_data.dropbox.client_id` mitbaut. Er ist **kein Secret** (öffentliche
+  client_id). Der Nutzer trägt nichts ein: Options-Pflege, Code-Einfügen und
+  Refresh-Token-Import sind entfallen.
+- **OAuth 2.0 impliziter Grant** (aus der Tusk-Quelle übernommen):
+  `response_type=token`, `force_reapprove=false`, `redirect_uri` + `state`.
+  Dropbox liefert `access_token` + `expires_in` im URL-**Fragment**; es gibt
+  **keinen** Authorization-Code, **kein** PKCE, **kein** refresh_token und
+  **kein** client_secret. Der Token lebt ~4 h und liegt ausschließlich in
+  `storage.session` (`kdbx.accessToken` / `kdbx.accessTokenExpiresAt`) — nie
+  auf der Platte.
+- **Erneuerung ohne UI:** Antwortet Dropbox mit 401 oder ist der Token
+  abgelaufen, ruft der Vault `reauthorize` → `launchWebAuthFlow({ interactive:
+  false })`. Das Fenster bleibt unsichtbar, solange die Freigabe besteht; erst
+  nach Entzug der Freigabe muss der Nutzer erneut „Verbinden" klicken.
+- **`redirect_uri` ist beim impliziten Grant Pflicht** und muss exakt in der
+  App-Konsole stehen (inklusive Pfad!), sonst antwortet Dropbox mit „Invalid
+  redirect_uri". Die Extension nutzt
+  `chrome.identity.getRedirectURL('dropbox')`: Chrome
+  `https://<extension-id>.chromiumapp.org/dropbox` (ID über das `key`-Feld
+  gepinnt), Firefox `https://<profil-UUID>.extensions.allizom.org/dropbox`.
+  Für die App `2fxu8791oc4wxyk` sind beide Einträge registriert; „Allow public
+  clients" ist aktiv (sonst verlangt Dropbox ein Secret).
+- **Scopes der App:** `files.content.read`, `files.content.write`,
+  `files.metadata.read`.
+- **Managed-Override (ADR-012):** ein Host-Deploy kann den App-Key über
+  `chrome.storage.managed` überschreiben; sonst gilt der Build-Default.
+- Master-Passwort + Keyfile bleiben bewusst nicht injizierbar (ADR-004).
+- Die Test-kdbx liegt **nicht** im Repo; Passwort steht in agenix. Reale
+  Datenbanken berühren dieses Repo nie.
 
 ### ADR-008 — TOTP
 Gelesen werden KeePassXC-Konventionen: `otp`-Feld (`otpauth://…`) sowie Legacy
@@ -250,24 +249,24 @@ imperativer DOM-Code mehr. Ziel ist „mehr HTML als JS-Ausdrücke“:
   htmx-Stil (setzt Server voraus, den eine Extension nicht hat). Preact ist
   hier reines Komponenten-Modell (~4 KB), kein Statement über htmx.
 
-### ADR-012 — Dropbox-Credentials zur Laufzeit pflegen (Options + Storage)
-App-Key/-Secret werden in der Options-Seite gepflegt und liegen in
-`chrome.storage.local` (`kdbx.dropboxApp`) — nie im Bundle. Die
-Build-Injection (ADR-007) ist damit vollständig entfernt
-(`app-key.ts`/`build-defaults.ts` gelöscht, kein esbuild-`define` mehr);
-jedes Bundle — auch Dev — ist secret-frei. Resolution-Order:
-Options-Pflege > Managed-Storage > Repo-Defaults. Konsequenzen:
-- Release-Builds (AMO) werden „naiv" gebaut — keine Secrets im Artefakt.
-- Die synchrone CloudFactory liest einen Cache, der vor der ersten
-  Vault-Init geladen ist (`VaultDeps.ready`); `SET_DROPBOX_APP` wirft die
-  Cloud-Instanz weg (`vault.invalidateCloud()`).
+### ADR-012 — Dropbox-Credentials zur Laufzeit (Managed + Build-Default)
+Der App-Key ist ein **Build-Default** (ADR-007): er steht als Konstante im
+Code, nicht in `dist/`-Artefakten aus einer Env, und ist kein Secret. Ein
+Host-Deploy (`chrome.storage.managed`) kann ihn überschreiben. Resolution-Order:
+**Managed-Storage > Build-Default**. Konsequenzen:
+- Jedes Bundle — auch Dev und AMO — ist secret-frei baubar.
+- `loadDropboxAppConfig()` läuft vor der ersten Vault-Init
+  (`VaultDeps.ready`); die CloudFactory liest den aufgelösten Key.
+- Es gibt **keinen** App-Credential-Cache in `storage.local` mehr: nichts,
+  was ein Nutzer pflegen müsste, nichts, was eine Cloud-Instanz verwirft.
 - Firefox (MV3): `chrome.identity` existiert nativ; das Firefox-Manifest
-  braucht die `identity`-Permission, und `getRedirectURL()` liefert dort
-  eine `https://<id>.extensions.allizom.org/`-URI (statt chromiumapp.org),
-  die zusätzlich in der Dropbox-App-Konsole registriert werden muss.
-*Managed-Storage (Host-Deploy):* Unterste Stufe — `chrome.storage.managed`
-mit Schema (`managed-schema.json`, Manifest `storage.managed_schema`),
-umfasst appKey/appSecret/refreshToken/remotePath. Firefox liest
+  braucht die `identity`-Permission, und `getRedirectURL('dropbox')` liefert
+  dort eine `https://<id>.extensions.allizom.org/dropbox`-URI (statt
+  chromiumapp.org), die in der Dropbox-App-Konsole registriert werden muss.
+*Managed-Storage (Host-Deploy):* `chrome.storage.managed` mit Schema
+(`managed-schema.json`, Manifest `storage.managed_schema`) — umfasst
+**appKey** und **remotePath**. Kein Token: den erzeugt ausschließlich der
+OAuth-Flow (ADR-007), er lebt in `storage.session`. Firefox liest
 `~/.mozilla/managed-storage/<id>.json` (nixOS: `home.activation` schreibt es
 lazy aus der agenix-Env — pro Key nur ergänzen, nie überschreiben), Chrome
 bekäme das `3rdparty`-Policy-Äquivalent (`/etc/opt/chrome/policies`).

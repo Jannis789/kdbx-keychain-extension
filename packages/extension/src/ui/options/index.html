@@ -41,45 +41,17 @@
         <p class="note">Die Verbindung trägt den KDBX-Abgleich. Das Keyfile bleibt lokal und braucht kein Dropbox.</p>
 
         <details>
-          <summary>Manuell verbinden — Code, Redirect-URI, App-Zugang</summary>
-          <h3>Code einfügen (ohne Redirect-URI, empfohlen für Firefox)</h3>
-          <div class="status-row">
-            <button id="btn-code-start" class="btn small">1. Code anfordern</button>
-            <input id="auth-code" type="text" autocomplete="off" placeholder="Code von dropbox.com" />
-            <button id="btn-code-finish" class="btn small">2. Übernehmen</button>
-          </div>
-          <p class="note">
-            Dropbox zeigt den Code nach der Freigabe direkt an — kein Eintrag in der
-            App-Konsole nötig.
-          </p>
-
-          <h3>Redirect-URI (nur für den normalen Login)</h3>
+          <summary>Redirect-URI (Einrichtung der Dropbox-App)</summary>
           <div class="status-row">
             <span id="redirect-uri" class="redirect"></span>
             <button id="btn-copy-uri" class="btn small">Kopieren</button>
           </div>
           <p class="note">
-            Exakt so (inkl. Schrägstrich am Ende) in der
+            Muss in der
             <a href="https://www.dropbox.com/developers/apps" target="_blank">Dropbox-App-Konsole</a>
-            unter „OAuth 2 → Redirect URIs" eintragen. Firefox bildet sie aus der
-            Profil-UUID (<code>…extensions.allizom.org</code>) — neues Profil, neue URI.
-          </p>
-
-          <h3>Refresh-Token importieren</h3>
-          <textarea id="refresh-token" rows="2" placeholder="refresh_token (z. B. aus rclone.conf [dropbox] token=… JSON)"></textarea>
-          <button id="btn-token" class="btn small">Token übernehmen</button>
-
-          <h3>App-Zugang (optional — ADR-012)</h3>
-          <div class="grid">
-            <label for="set-appkey">App-Key (client_id)</label>
-            <input id="set-appkey" type="text" autocomplete="off" placeholder="leer = Host-Deploy (managed)" />
-            <label for="set-appsecret">App-Secret (client_secret)</label>
-            <input id="set-appsecret" type="password" autocomplete="off" placeholder="leer = Host-Deploy (managed)" />
-          </div>
-          <button id="btn-app" class="btn small">Zugang übernehmen</button>
-          <p class="note">
-            Liegen nur im lokalen Browser-Speicher — nie im Repo oder Bundle.
-            Priorität: hier gepflegt &gt; Host-Deploy (chrome.storage.managed, nix).
+            unter „OAuth 2 → Redirect URIs" exakt so stehen (inkl. <code>/dropbox</code>) und
+            „Allow public clients" muss aktiv sein. Firefox bildet sie aus der Profil-UUID
+            (<code>…extensions.allizom.org</code>) — neues Profil, neue URI.
           </p>
         </details>
       </div>
