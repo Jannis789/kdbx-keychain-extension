@@ -2,7 +2,13 @@
   "manifest_version": 3,
   "name": "KDBX Keychain",
   "description": "KDBX-Passwort-Manager mit Dropbox-Sync, TOTP und Auto-Fill. GNOME-inspiriertes Design.",
-  "version": "0.1.0",
+  "version": "0.1.7",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "browser_specific_settings": {
     "gecko": {
       "id": "kdbx-keychain@nix-dev.link",
@@ -21,7 +27,13 @@
   },
   "action": {
     "default_title": "KDBX Keychain",
-    "default_popup": "popup/index.html"
+    "default_popup": "popup/index.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
   },
   "storage": { "managed_schema": "managed-schema.json" },
   "options_ui": {

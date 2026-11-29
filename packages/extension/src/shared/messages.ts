@@ -85,6 +85,7 @@ export type RuntimeMessage =
   /** Options: Keyfile-Datei importieren (Kopie bleibt lokal, wird nie übertragen). */
   | { type: 'IMPORT_KEYFILE'; name: string; b64: string }
   | { type: 'CLEAR_KEYFILE' }
+  | { type: 'GET_DEBUG_LOG' }
   | { type: 'FILL_INTO_DOM'; username?: string; password?: string; totp?: string };
 
 export interface RuntimeResponse<T = unknown> {

@@ -13,7 +13,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoLockMinutes: 15,
   // Repo-Fallback; Host-Deploy (ADR-012, managed.remotePath) übersteuert via
   // Seed vor mergeSettings — siehe vault.doInit.
-  remotePath: '/kdbx-keychain/test.kdbx',
+  remotePath: '/Apps/KeeWeb/export.kdbx',
 };
 
 /**

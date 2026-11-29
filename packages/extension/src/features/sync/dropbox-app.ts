@@ -7,4 +7,4 @@
  * kennt kein client_secret). Ein Host-Deploy kann ihn über
  * `chrome.storage.managed` überschreiben (s. credentials.ts, ADR-012).
  */
-export const DEFAULT_DROPBOX_APP_KEY = '2fxu8791oc4wxyk';
+export const DEFAULT_DROPBOX_APP_KEY = 'l1nwsr8i2rpbzmk';

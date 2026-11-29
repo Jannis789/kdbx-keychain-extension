@@ -196,7 +196,11 @@ schneller), `twitch` (spätes Mount + React-Input-Events), `youtube-modal`.
   redirect_uri". Die Extension nutzt
   `chrome.identity.getRedirectURL('dropbox')`: Chrome
   `https://<extension-id>.chromiumapp.org/dropbox` (ID über das `key`-Feld
-  gepinnt), Firefox `https://<profil-UUID>.extensions.allizom.org/dropbox`.
+  gepinnt), Firefox
+  `https://<sha1(gecko-id)>.extensions.allizom.org/dropbox` — Firefox
+  (`ext-identity.js`) leitet die Subdomain als **SHA-1 der Extension-ID** ab,
+  nicht aus der Profil-UUID; mit gepinnter gecko.id ist die URI also stabil
+  über Profile und Rebuilds.
   Für die App `2fxu8791oc4wxyk` sind beide Einträge registriert; „Allow public
   clients" ist aktiv (sonst verlangt Dropbox ein Secret).
 - **Scopes der App:** `files.content.read`, `files.content.write`,
@@ -261,8 +265,9 @@ Host-Deploy (`chrome.storage.managed`) kann ihn überschreiben. Resolution-Order
   was ein Nutzer pflegen müsste, nichts, was eine Cloud-Instanz verwirft.
 - Firefox (MV3): `chrome.identity` existiert nativ; das Firefox-Manifest
   braucht die `identity`-Permission, und `getRedirectURL('dropbox')` liefert
-  dort eine `https://<id>.extensions.allizom.org/dropbox`-URI (statt
-  chromiumapp.org), die in der Dropbox-App-Konsole registriert werden muss.
+  dort eine `https://<sha1(id)>.extensions.allizom.org/dropbox`-URI (statt
+  chromiumapp.org) — SHA-1 der gepinnten Extension-ID, stabil — die exakt in
+  der Dropbox-App-Konsole registriert werden muss.
 *Managed-Storage (Host-Deploy):* `chrome.storage.managed` mit Schema
 (`managed-schema.json`, Manifest `storage.managed_schema`) — umfasst
 **appKey** und **remotePath**. Kein Token: den erzeugt ausschließlich der

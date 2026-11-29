@@ -19,7 +19,7 @@ fi
 OUT=packages/extension/dist/firefox/kdbx-keychain-dev.xpi
 rm -f "$OUT"
 # managed-schema.json gehört ins XPI: das Manifest referenziert es (ADR-012).
-(cd packages/extension/dist/firefox && zip -q -r -X "$(basename "$OUT")" manifest.json background.js content.js managed-schema.json popup options)
+(cd packages/extension/dist/firefox && zip -q -r -X "$(basename "$OUT")" manifest.json background.js content.js managed-schema.json popup options icons)
 
 echo "✓ $OUT ($(wc -c < "$OUT") Bytes) — Firefox Dev Edition neu starten."
 

@@ -2,13 +2,25 @@
   "manifest_version": 3,
   "name": "KDBX Keychain",
   "description": "KDBX-Passwort-Manager mit Dropbox-Sync, TOTP und Auto-Fill. GNOME-inspiriertes Design.",
-  "version": "0.1.0",
+  "version": "0.1.7",
   "minimum_chrome_version": "116",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2l5mdU3AKRy4BT/dqRU7MBHt3czzlhO1jGEJ91o84xtDeXn+9xl8HNSJBuHa1WElEUEn+ThKBkk4tRdig5lJYJwJzFmaYC2fW6LBwusvWsU9nykYS5MYU54GZPR3sJP0ClNXcuHBMOqGRYnl4no3KTMDhCLftZz0+0jguZNN0J3HD4Pmtir3WueOnWK9BKnI7ySYPDxCwN35W7Hdfsl+X2sBzM+1ev2paoDrCJl8YluCc7Qj/b3X5blMIA04nhBK0ZO1EbQsNOAm7YBEszfQ191bDelcQ6tCoM+x8SAZnK0HD7vHuuV5qbYllbfcuwShyhoSStuZhkq0vFPacBe1EQIDAQAB",
-  "background": { "service_worker": "background.js" },
+  "background": { "service_worker": "sw.js" },
   "action": {
     "default_title": "KDBX Keychain",
-    "default_popup": "popup/index.html"
+    "default_popup": "popup/index.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
   },
   "options_ui": { "page": "options/index.html", "open_in_tab": true },
   "storage": { "managed_schema": "managed-schema.json" },

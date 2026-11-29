@@ -27,6 +27,7 @@ import type {
   UnlockedDatabase,
 } from '@kdbx-keychain/core';
 import { decodeBase64, encodeBase64 } from '../../shared/base64';
+import { readDebugLog, sha8, type DebugLogEntry, type DebugSink } from '../../shared/debug-log';
 import type {
   CopyableField,
   KeyfileInfo,
@@ -59,6 +60,8 @@ export interface VaultDeps {
    * das liefern — Tests faken es.
    */
   reauthorize?: () => Promise<AccessToken>;
+  /** Diagnose: Fire-and-forget Log (ohne Secrets — nur Längen/Hashes, s. shared/debug-log.ts). */
+  log?: DebugSink;
   now?(): number;
 }
 
@@ -150,6 +153,11 @@ export class Vault {
     return this.deps.now?.() ?? Date.now();
   }
 
+  /** Diagnose-Zeile (niemals Passwörter oder Klartext-Bytes). */
+  private out(msg: string): void {
+    this.deps.log?.(msg);
+  }
+
   // ---------- Lifecycle ----------
 
   async init(): Promise<void> {
@@ -178,18 +186,17 @@ export class Vault {
     this.lastSyncAt =
       ((await this.deps.local.get(KEY.lastSync)) as number | null | undefined) ?? null;
     this.dirty = (await this.deps.local.get(KEY.dirty)) === true;
+    this.out(`init: remotePath=${this.settings.remotePath} dirty=${this.dirty}`);
     // Stay-open (ADR-004): SW-Neustart → aus storage.session rekonstruieren.
     const creds = (await this.deps.session.get(KEY.creds)) as StoredCreds | undefined;
     const keyfile = await this.storedKeyfile();
     const bytes = (await this.deps.session.get(KEY.bytes)) as string | undefined;
     if (creds && bytes) {
       try {
-        this.db = await this.deps.port.open(
-          decodeBase64(bytes),
-          toUnlockOptions(creds.password, keyfile),
-        );
+        this.db = await this.openDb(decodeBase64(bytes), creds.password, keyfile);
       } catch {
         await this.clearSession(); // Session passt nicht mehr → sauber sperren
+        this.out('init: Session-Restore fehlgeschlagen → gesperrt');
       }
     }
   }
@@ -245,18 +252,40 @@ export class Vault {
 
   // ---------- Unlock / Lock / Auto-Lock ----------
 
+  /**
+   * Tresor öffnen — mit InvalidKey-Fallback ohne Keyfile: Ein angehängtes
+   * Keyfile (NMH-Prefill, ADR-010) macht passwort-only-Tresore unöffnbar,
+   * selbst bei korrektem Passwort. Schlägt das Öffnen mit Keyfile fehl, wird
+   * einmal ohne versucht; echte Passwortfehler scheitern weiterhin.
+   */
+  private async openDb(
+    bytes: Uint8Array,
+    password?: string,
+    keyfile?: StoredKeyfile,
+  ): Promise<UnlockedDatabase> {
+    try {
+      return await this.deps.port.open(bytes, toUnlockOptions(password, keyfile));
+    } catch (e) {
+      if (!keyfile || !errText(e).includes('InvalidKey')) throw e;
+      this.out('unlock: InvalidKey mit Keyfile → Wiederholung ohne Keyfile (Tresor evtl. passwort-only)');
+      return await this.deps.port.open(bytes, toUnlockOptions(password, undefined));
+    }
+  }
+
   async unlock(password: string, keyFileBase64?: string): Promise<void> {
     await this.init();
-    let b64 =
-      ((await this.deps.session.get(KEY.bytes)) as string | undefined) ??
-      ((await this.deps.local.get(KEY.cache)) as string | undefined);
+    const sess = (await this.deps.session.get(KEY.bytes)) as string | undefined;
+    let b64 = sess ?? ((await this.deps.local.get(KEY.cache)) as string | undefined);
+    let src = sess ? 'session' : typeof b64 === 'string' ? 'cache' : 'cloud';
     if (typeof b64 !== 'string') {
       const cloud = this.cloud();
       if (!cloud) {
+        this.out(`unlock: FEHLER — keine Bytes, nicht verbunden (remotePath=${this.settings.remotePath})`);
         throw new Error('Keine Datenbank hinterlegt — bitte zuerst in den Einstellungen mit Dropbox verbinden.');
       }
       const latest = await cloud.fetchLatest(this.settings.remotePath);
       b64 = encodeBase64(latest.bytes);
+      src = 'cloud';
       // Inhalt zuerst, rev zuletzt (Abbruch dazwischen = kein Halbzustand).
       await this.deps.local.set(KEY.cache, b64);
       await this.deps.local.set(KEY.rev, latest.rev);
@@ -267,12 +296,16 @@ export class Vault {
     const keyfile = keyFileBase64
       ? ({ b64: keyFileBase64, name: 'manuell gewählt' } satisfies StoredKeyfile)
       : await this.storedKeyfile();
+    this.out(
+      `unlock: ${password ? 'mit Passwort' : 'ohne Passwort'}, keyfile=${keyfile ? keyfile.name : 'keins'}, bytes von ${src}` +
+        (typeof b64 === 'string' ? ` (len=${b64.length}, sha=${await sha8(decodeBase64(b64))})` : '') +
+        ` (pw.len=${password?.length ?? 0}, pw.fp=${password ? await sha8(new TextEncoder().encode(password)) : '-'})`,
+    );
     try {
-      this.db = await this.deps.port.open(
-        decodeBase64(b64),
-        toUnlockOptions(password, keyfile ?? undefined),
-      );
+      this.db = await this.openDb(decodeBase64(b64), password, keyfile);
+      this.out('unlock: OK');
     } catch (e) {
+      this.out(`unlock: FEHLGESCHLAGEN (${errText(e)})`);
       throw new Error(`Entsperren fehlgeschlagen — Passwort/Keyfile falsch? (${errText(e)})`);
     }
     await this.deps.session.set(KEY.creds, stored);
@@ -425,6 +458,7 @@ export class Vault {
       await this.push(bytes);
     } catch (e) {
       this.lastError = errText(e); // Mutation bleibt lokal gültig (dirty)
+      this.out(`push nach Mutation: FEHLER (${errText(e)})`);
     }
   }
 
@@ -472,9 +506,7 @@ export class Vault {
   private async adoptRemote(bytes: Uint8Array, rev: string): Promise<void> {
     const stored = (await this.deps.session.get(KEY.creds)) as StoredCreds | undefined;
     const keyfile = await this.storedKeyfile();
-    const db = stored
-      ? await this.deps.port.open(bytes, toUnlockOptions(stored.password, keyfile))
-      : null;
+    const db = stored ? await this.openDb(bytes, stored.password, keyfile) : null;
     await this.storeRemoteMirror(bytes, rev);
     if (!db) return;
     this.db = db;
@@ -506,6 +538,7 @@ export class Vault {
     try {
       token = await reauthorize();
     } catch (e) {
+      this.out(`token-renew: fehlgeschlagen (${errText(e)})`);
       throw new Error(`Dropbox-Verbindung abgelaufen — bitte neu verbinden (${errText(e)})`);
     }
     await this.setAccessToken(token);
@@ -519,6 +552,7 @@ export class Vault {
     this.tokenExpiresAt = this.now() + token.expiresInSeconds * 1000;
     this.cloudInstance = null;
     this.lastError = null;
+    this.out(`connect: Token gesetzt (läuft in ${token.expiresInSeconds}s ab)`);
     await this.deps.session.set(KEY.token, this.accessToken);
     await this.deps.session.set(KEY.tokenExp, this.tokenExpiresAt);
   }
@@ -527,6 +561,27 @@ export class Vault {
   invalidateCloud(): void {
     this.cloudInstance = null;
     this.lastError = null;
+  }
+
+  /**
+   * Stille Wiederverbindung nach Browser-Neustart: storage.session ist leer,
+   * aber der Grant in Dropbox besteht weiter (ADR-007). Passive Re-
+   * Autorisierung ohne UI — damit das Popup „verbunden“ zeigt, statt erst
+   * nach dem ersten Sync. Fehlschläge (Session abgelaufen, Freigabe entzogen)
+   * bleiben absichtlich still: der Status bleibt „nicht verbunden“, der
+   * Fehler erscheint erst beim nächsten Sync/Connect-Versuch.
+   */
+  async ensureConnected(): Promise<void> {
+    await this.init();
+    if (this.accessToken) return; // läuft schon
+    if (!this.settings.remotePath) return; // nie eingerichtet — nichts reaktivieren
+    if (!this.deps.reauthorize) return; // kein App-Key — nichts zu holen
+    try {
+      await this.renewToken();
+      this.out('reconnect: OK (passiv)');
+    } catch {
+      this.out('reconnect: fehlgeschlagen (silent) — s. token-renew');
+    }
   }
 
   async pushBestEffort(): Promise<void> {
@@ -563,11 +618,13 @@ export class Vault {
     if (result.ok) {
       await this.storeRemoteMirror(data, result.newRev);
       await this.noteSync();
+      this.out(`push: OK (rev=${result.newRev})`);
       return 'pushed';
     }
     if (result.reason === 'conflict') {
       const latest = await cloud.fetchLatest(this.settings.remotePath);
       this.setConflict(data, latest.bytes, result.currentRev || latest.rev);
+      this.out('push: KONFLIKT');
       return 'conflict';
     }
     throw new Error(result.detail ?? 'Dropbox-Netzwerkfehler');
@@ -586,12 +643,14 @@ export class Vault {
     if (!cloud) throw new Error('Nicht mit Dropbox verbunden');
     // Der Download ist der Abbruchpunkt: bis hierher ist lokal nichts angefasst.
     const latest = await cloud.fetchLatest(this.settings.remotePath);
+    this.out(`pull: remote rev=${latest.rev} sha=${await sha8(latest.bytes)} (len=${latest.bytes.length})`);
     const local = force ? null : await this.currentBytes();
     if (local && bytesEqual(local, latest.bytes)) {
       // Inhalt ist schon der richtige — nur die rev nachziehen.
       await this.deps.local.set(KEY.rev, latest.rev);
       this.rev = latest.rev;
       await this.noteSync();
+      this.out('pull: bereits aktuell (inhaltsgleich)');
       return 'synced';
     }
     if (local && this.dirty) {
@@ -599,6 +658,7 @@ export class Vault {
       // Die rev bleibt die eigene, sonst hielte der nächste Push den fremden
       // Stand für den eigenen.
       this.setConflict(local, latest.bytes, latest.rev);
+      this.out('pull: KONFLIKT — eigene ungepushte Änderungen');
       return 'local-changes';
     }
     try {
@@ -606,10 +666,12 @@ export class Vault {
     } catch (e) {
       // Remote hat anderes Master-Passwort → hart sperren, Klartext-Raten nie.
       await this.lock();
+      this.out(`pull: adopt FEHLGESCHLAGEN (${errText(e)}) → gesperrt`);
       this.lastError = `Remote-Datenbank passt nicht zu den gespeicherten Zugangsdaten (${errText(e)})`;
       return 'cached';
     }
     await this.noteSync();
+    this.out(`pull: ${this.db ? 'synced' : 'cached'} — Cache auf Remote-Stand`);
     return this.db ? 'synced' : 'cached';
   }
 
@@ -684,8 +746,12 @@ export class Vault {
   /**
    * Andere Datei = anderer Sync-Stand: rev, dirty und Zeitstempel gehören zur
    * alten Datei und müssen weg, sonst hielte der nächste Push den alten Tresor
-   * für den Stand der neuen Datei und überschriebe sie. Übernommen wird die
-   * gewählte Datei erst durch den nächsten Abgleich (pull).
+   * für den Stand der neuen Datei und überschriebe sie. **Auch der Ciphertext-
+   * Cache gehört zur alten Datei** — unlock() bevorzugt ihn (Session zuerst,
+   * dann Cache) und würde sonst still die ALTE Datei weiterverwenden, obwohl
+   * remotePath schon auf die neue zeigt (empirisch Nov 2026: Helium hatte
+   * test.kdbx im Cache und lief gegen /Apps/KeeWeb/export.kdbx → InvalidKey).
+   * Übernommen wird die gewählte Datei erst durch den nächsten Abgleich (pull).
    */
   private async resetSyncLink(): Promise<void> {
     this.rev = '';
@@ -693,7 +759,9 @@ export class Vault {
     this.dirty = false;
     await this.deps.local.remove(KEY.rev);
     await this.deps.local.remove(KEY.lastSync);
+    await this.deps.local.remove(KEY.cache);
     await this.deps.local.set(KEY.dirty, false);
+    this.out('sync-link: zurückgesetzt (Cache gelöscht)');
   }
 
   /** Datei-Auswahl in den Options: KDBX/Keyfile im App-Scope (nur lesen). */
@@ -702,6 +770,12 @@ export class Vault {
     const cloud = this.cloud();
     if (!cloud) throw new Error('Nicht mit Dropbox verbunden');
     return cloud.listFiles(suffixes);
+  }
+
+  /** Diagnose: Persistenter Log-Ring-Puffer (GET_DEBUG_LOG). */
+  async debugLog(): Promise<DebugLogEntry[]> {
+    await this.init();
+    return readDebugLog(this.deps.local);
   }
 
   async disconnect(): Promise<void> {

@@ -84,6 +84,12 @@ export function buildAuthUrl(opts: {
     force_reapprove: 'false',
     redirect_uri: opts.redirectUri,
     state: opts.state,
+    // Empirisch zwingend (2026-11): Ohne `scope` fordert Dropbox das volle
+    // App-Scope-Set an — enthält die App Team-Scopes, endet der Consent mit
+    // „Please sign in with a work account“ für private Konten. Die App-Scopes
+    // hier explizit auf die genutzten, persönlichen Scopes eingrenzen
+    // (Dropbox-Quelle: authorize?scope=…, Leerzeichen-getrennt).
+    scope: 'files.content.read files.content.write files.metadata.read',
   });
   return `${AUTH_URL}?${q}`;
 }

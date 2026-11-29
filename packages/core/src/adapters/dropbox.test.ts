@@ -35,6 +35,11 @@ describe('OAuth (implizit, wie Tusk)', () => {
     expect(url.searchParams.get('force_reapprove')).toBe('false');
     expect(url.searchParams.get('redirect_uri')).toBe('https://cb/dropbox');
     expect(url.searchParams.get('state')).toBe('st-1');
+    // Scope-Set explizit eingrenzen: ohne `scope` fordert Dropbox das volle
+    // App-Set (inkl. Team-Scopes) an → Consent verlangt „work account".
+    expect(url.searchParams.get('scope')).toBe(
+      'files.content.read files.content.write files.metadata.read',
+    );
     // Der Code-Flow (PKCE, offline-Token) ist bewusst NICHT mehr drin.
     expect(url.search).not.toContain('code_challenge');
     expect(url.search).not.toContain('token_access_type');

@@ -463,6 +463,9 @@ describe('Vault — Sync (ADR-005)', () => {
     expect(snap.sync.dirty).toBe(false);
     expect(await f.local.get(K.rev)).toBeUndefined();
     expect(await f.local.get(K.dirty)).toBe(false);
+    // Der Ciphertext-Cache gehört zur alten Datei — sonst würde unlock()
+    // still weiter die alte Datei verwenden (InvalidKey mit richtigem Passwort).
+    expect(await f.local.get(K.cache)).toBeUndefined();
 
     // Der nächste Abgleich holt die gewählte Datei — nichts wird gepusht.
     expect(await f.vault.syncNow()).toBe('synced');
@@ -629,5 +632,14 @@ describe('Vault — Keyfile (Tusk-Modell: lokal importiert, nie übertragen)', (
     await f.vault.clearKeyfile();
     expect((await f.vault.snapshot()).keyfile).toBeNull();
     expect(f.local.dump().has('kdbx.keyfile')).toBe(false);
+  });
+
+  it('angehängtes Keyfile (NMH-Prefill) wird bei passwort-only-Tresor ignoriert (Retry ohne Keyfile)', async () => {
+    const f = makeFixture(); // passwort-only-Tresor
+    await seedCache(f.local, 's1', {});
+    // Popup hängt das NMH-Prefill-Keyfile an (ADR-010) — mit korrektem
+    // Passwort darf das den Unlock NICHT blockieren.
+    await f.vault.unlock(MASTER, encodeBase64(KEY_BYTES));
+    expect(f.vault.unlocked).toBe(true);
   });
 });

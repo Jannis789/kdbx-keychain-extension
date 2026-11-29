@@ -50,8 +50,10 @@
             Muss in der
             <a href="https://www.dropbox.com/developers/apps" target="_blank">Dropbox-App-Konsole</a>
             unter „OAuth 2 → Redirect URIs" exakt so stehen (inkl. <code>/dropbox</code>) und
-            „Allow public clients" muss aktiv sein. Firefox bildet sie aus der Profil-UUID
-            (<code>…extensions.allizom.org</code>) — neues Profil, neue URI.
+            „Allow public clients" muss aktiv sein. Firefox bildet sie als SHA-1 der
+            gepinnten Extension-ID (<code>…extensions.allizom.org</code>) — stabil
+            über Profile und Reinstallationen. Bei „Invalid redirect_uri": URI hier
+            kopieren und in der App-Konsole ersetzen/ergänzen.
           </p>
         </details>
       </div>
@@ -78,6 +80,11 @@
           Stand wird übernommen, sobald die Liste sichtbar wird.
         </p>
         <p id="keyfile-state" class="note">Keyfile: —</p>
+        <details>
+          <summary>Diagnose</summary>
+          <button id="btn-show-log" class="btn small">Log anzeigen / aktualisieren</button>
+          <pre id="debug-log" class="note" style="max-height:260px;overflow:auto;white-space:pre-wrap" hidden></pre>
+        </details>
         <p class="note">
           Das Keyfile wird <em>einmal importiert</em>: die Kopie bleibt lokal
           (storage.local), wird nie übertragen und nicht abgeglichen — ein Keyfile im

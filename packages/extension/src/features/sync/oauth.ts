@@ -6,7 +6,10 @@
  * `launchWebAuthFlow` liefert die Redirect-URL, der Access-Token steht im
  * Fragment. Dropbox verlangt dabei eine exakt registrierte `redirect_uri` —
  * die App-Konsole muss `chrome.identity.getRedirectURL('dropbox')` enthalten
- * (Firefox: `https://<profil-UUID>.extensions.allizom.org/dropbox`).
+ * (Firefox: `https://<sha1 der Extension-ID>.extensions.allizom.org/dropbox` —
+ * Firefox 127+ bildet die Subdomain als SHA-1 der **gepinnten** gecko.id
+ * (`ext-identity.js`: CryptoHash("sha1") über `extension.id`); sie ist damit
+ * stabil über Profile, Reinstallationen und Rebuilds hinweg).
  *
  * Abgelaufene Tokens (~4 h) erneuert `reauthorizeDropbox()` **passiv**
  * (`interactive: false`): kein Fenster, kein neuer Klick, solange die
@@ -14,6 +17,7 @@
  */
 import { buildAuthUrl, parseAuthRedirect, randomState, type AccessToken } from '@kdbx-keychain/core';
 import { hasResolvedAppKey, resolvedAppKey } from './credentials';
+import { dlog } from '../../shared/debug-log';
 
 const REDIRECT_PATH = 'dropbox';
 
@@ -27,11 +31,13 @@ async function authorize(interactive: boolean): Promise<AccessToken> {
   }
   const state = randomState();
   const redirectUri = dropboxRedirectUri();
+  dlog(`oauth: start (interactive=${interactive}, redirectUri=${redirectUri})`);
   const url = buildAuthUrl({ appKey: resolvedAppKey(), redirectUri, state });
   const redirect = await new Promise<string>((resolve, reject) => {
     chrome.identity.launchWebAuthFlow({ url, interactive }, (result) => {
       const err = chrome.runtime.lastError;
       if (err) {
+        dlog(`oauth: launchWebAuthFlow-Fehler: ${err.message}`);
         reject(
           new Error(
             `${err.message} — Redirect-URI „${redirectUri}" in der Dropbox-App-Konsole eingetragen („Allow public clients" aktiv)?`,
@@ -44,6 +50,7 @@ async function authorize(interactive: boolean): Promise<AccessToken> {
       }
     });
   });
+  dlog('oauth: Redirect erhalten (Grant OK)');
   return parseAuthRedirect(redirect, state);
 }
 

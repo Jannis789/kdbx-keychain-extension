@@ -16,6 +16,7 @@ import {
   resolvedRemotePath,
 } from './features/sync/credentials';
 import { reauthorizeDropbox } from './features/sync/oauth';
+import { dlog, initDebugLog } from './shared/debug-log';
 import type { RuntimeMessage } from './shared/messages';
 
 const cloudFactory: CloudFactory = ({ getToken, refreshToken }) => {
@@ -24,9 +25,13 @@ const cloudFactory: CloudFactory = ({ getToken, refreshToken }) => {
   return new DropboxCloud({ getToken, refreshToken });
 };
 
+const localKV = chromeKV(chrome.storage.local);
+initDebugLog(localKV);
+dlog(`sw: Service-Worker gestartet (v${chrome.runtime.getManifest().version})`);
+
 const vault = new Vault({
   session: chromeKV(chrome.storage.session),
-  local: chromeKV(chrome.storage.local),
+  local: localKV,
   alarms: chromeAlarms(),
   port: createKdbxDatabasePort(),
   cloudFactory,
@@ -37,6 +42,7 @@ const vault = new Vault({
   // Abgelaufener Access-Token (~4 h) wird still erneuert — nur die Extension
   // kennt chrome.identity (ADR-007, Tusk-Modell).
   reauthorize: reauthorizeDropbox,
+  log: dlog,
 });
 
 const route = createRouter(vault);
@@ -55,6 +61,7 @@ chrome.runtime.onInstalled.addListener(() => {
 
 chrome.runtime.onMessage.addListener(
   (message: RuntimeMessage, sender, sendResponse): boolean => {
+    dlog(`msg: ${message.type}`);
     route(message, sender).then(sendResponse);
     return true; // async
   },
@@ -69,6 +76,14 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => void clearPendingFill(tabId));
+
+// ---------- Stille Wiederverbindung nach Browser-Neustart ----------
+
+// storage.session stirbt mit dem Browser, der Dropbox-Grant bleibt (ADR-007).
+// Beim SW-Start passiv neu autorisieren (interactive:false, kein UI), damit
+// das Popup direkt „verbunden“ zeigt. Fehler bleiben absichtlich still.
+chrome.runtime.onStartup.addListener(() => void vault.ensureConnected());
+void vault.ensureConnected();
 
 // ---------- Alarms ----------
 

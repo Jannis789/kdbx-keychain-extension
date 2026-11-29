@@ -167,6 +167,23 @@ pickIn.addEventListener('change', () => {
 
 remotePathIn.addEventListener('change', () => void applyRemotePath(remotePathIn.value));
 
+// ---------- Diagnose ----------
+$('btn-show-log').addEventListener('click', async () => {
+  try {
+    const res = await callBackground<{ entries: { t: number; msg: string }[] }>({
+      type: 'GET_DEBUG_LOG',
+    });
+    const pre = $<HTMLPreElement>('debug-log');
+    pre.hidden = false;
+    pre.textContent =
+      res.entries
+        .map((e) => `${new Date(e.t).toLocaleTimeString('de-DE')}  ${e.msg}`)
+        .join('\n') || '— noch keine Einträge —';
+  } catch (e) {
+    toast(errorText(e));
+  }
+});
+
 /** Tusk-Modell: Keyfile importieren — die Kopie bleibt lokal, wird nie übertragen. */
 keyFileIn.addEventListener('change', () => {
   const picked = keyFileIn.files?.[0];
