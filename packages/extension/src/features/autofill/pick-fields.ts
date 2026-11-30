@@ -5,7 +5,9 @@
  *
  * Regel (ADR-006): niemals still füllen — nur bei User-Intent. Anker ist das
  * Passwort-Feld; fehlt es (erster Schritt eines zweistufigen Logins), wird nur
- * bei starkem Signal allein der Benutzername gefüllt.
+ * bei starkem Signal allein der Benutzername gefüllt. Fehlt auch ein OTP-Feld
+ * mit starkem Signal (reine 2FA-Seite wie Authelia …/2fa/one-time-password),
+ * wird nichts gefüllt.
  */
 
 export interface FieldDescriptor {
@@ -30,6 +32,32 @@ const USERNAME_NEGATIVE =
   /captcha|suche|search|otp|totp|one[-_ ]?time|\bcode\b|amount|quantity|qty|voucher|coupon|promo/i;
 const OTP_HINT =
   /otp|totp|2fa|two[-_ ]?factor|authenticator|verification.{0,6}code|one[-_ ]?time|\bcode\b/i;
+/**
+ * Ohne Passwort-Anker (reine 2FA-Seite) ist `\bcode\b` allein zu schwach —
+ * Gutscheinpages & Co. heißen ihre Felder auch „code". Dort zählt nur das
+ * eindeutige Signal; `\bcode\b` bleibt dem Fall mit Passwortfeld vorbehalten.
+ */
+const OTP_ANCHOR =
+  /otp|totp|2fa|two[-_ ]?factor|authenticator|verification.{0,6}code|one[-_ ]?time/i;
+
+/** Bester sichtbarer OTP-Kandidat. `strict` = ohne Passwort-Anker: nur
+ *  autocomplete=one-time-code oder ein eindeutiger Feldname zählen. */
+function pickOtp(
+  visible: readonly { f: FieldDescriptor; i: number }[],
+  skip: readonly number[],
+  strict: boolean,
+): number | null {
+  for (const { f, i } of visible) {
+    if (skip.includes(i)) continue;
+    if (f.kind !== 'text' && f.kind !== 'tel') continue;
+    const ac = (f.autocomplete ?? '').toLowerCase();
+    const hay = [f.id, f.name, f.placeholder, f.ariaLabel].filter(Boolean).join(' ');
+    // Autocomplete one-time-code ist für sich das starke Signal (Authelia-2FA).
+    if (ac.includes('one-time-code')) return i;
+    if (OTP_HINT.test(hay) && (!strict || OTP_ANCHOR.test(hay))) return i;
+  }
+  return null;
+}
 
 /** Wie plausibel ist `f` ein Benutzername/E-Mail-Feld? (0 = unbrauchbar) */
 function usernameScore(f: FieldDescriptor, index: number, passwordIndex: number | null): number {
@@ -74,21 +102,14 @@ export function pickLoginFields(fields: readonly FieldDescriptor[]): PickResult 
     }
   }
   if (passwordIndex === null) {
-    return { usernameIndex: bestIndex, passwordIndex: null, otpIndex: null };
+    // Reine 2FA-Seite (z. B. Authelia …/2fa/one-time-password): kein Passwort-
+    // Feld, nur der OTP-Slot. Ohne Anker nur mit starkem Signal wählen —
+    // sonst würde der TOTP-Code in beliebige „Code"-Felder gestreut.
+    const skip = bestIndex === null ? [] : [bestIndex];
+    return { usernameIndex: bestIndex, passwordIndex: null, otpIndex: pickOtp(visible, skip, true) };
   }
 
   // OTP-Zweitfeld (optional, z. B. bei Login mit 2FA-Step auf derselben Seite).
-  let otpIndex: number | null = null;
-  for (const { f, i } of visible) {
-    if (i === passwordIndex || i === bestIndex) continue;
-    if (f.kind !== 'text' && f.kind !== 'tel') continue;
-    const ac = (f.autocomplete ?? '').toLowerCase();
-    const hay = [f.id, f.name, f.placeholder, f.ariaLabel].filter(Boolean).join(' ');
-    if (ac.includes('one-time-code') || OTP_HINT.test(hay)) {
-      otpIndex = i;
-      break;
-    }
-  }
-
-  return { usernameIndex: bestIndex, passwordIndex, otpIndex };
+  const skip = bestIndex === null ? [passwordIndex] : [passwordIndex, bestIndex];
+  return { usernameIndex: bestIndex, passwordIndex, otpIndex: pickOtp(visible, skip, false) };
 }

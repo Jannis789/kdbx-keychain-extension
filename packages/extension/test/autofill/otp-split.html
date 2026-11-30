@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <title>Split-OTP — eine Ziffer pro Slot (Nachbau react-otp-input)</title>
+  </head>
+  <body>
+    <!-- Generischer Split-OTP-Flow (react-otp-input-Stil, ältere Authelia- und
+         viele Bank-Logins): sechs einstellige Slots (maxlength="1", alle
+         fokussierbar), das erste trägt autocomplete="one-time-code". Hier
+         verteilt das Content-Script selbst: eine Ziffer pro Slot, in
+         Dokument-Reihenfolge, mit input/change-Events. -->
+    <main id="stage">
+      <form id="otp-form" onsubmit="return false">
+        <input type="tel" id="otp-input-0" name="otp-0" autocomplete="one-time-code"
+               inputmode="numeric" maxlength="1" />
+        <input type="tel" id="otp-input-1" name="otp-1" inputmode="numeric" maxlength="1" />
+        <input type="tel" id="otp-input-2" name="otp-2" inputmode="numeric" maxlength="1" />
+        <input type="tel" id="otp-input-3" name="otp-3" inputmode="numeric" maxlength="1" />
+        <input type="tel" id="otp-input-4" name="otp-4" inputmode="numeric" maxlength="1" />
+        <input type="tel" id="otp-input-5" name="otp-5" inputmode="numeric" maxlength="1" />
+      </form>
+    </main>
+
+    <script src="harness.js"></script>
+    <script src="content.js"></script>
+    <script>
+      const { check, fill, log, val, scenario } = window.__kdbx;
+
+      const r = fill({ totp: '654321' });
+      const slots = [0, 1, 2, 3, 4, 5].map((i) => val(`#otp-input-${i}`));
+      check('ziffern-verteilt', slots.join('') === '654321', slots.join(''));
+      check('ergebnis-totp', r.totp === true, r);
+      check('nichts-pending', r.pending === false, r);
+
+      window.__kdbx.after(400, () => { window.__kdbx.summary(); log('done'); });
+    </script>
+  </body>
+</html>

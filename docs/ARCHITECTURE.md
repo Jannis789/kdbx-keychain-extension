@@ -154,6 +154,14 @@ Eigener Content-Script-Ansatz statt iframe-Injection:
    Hosts nie still füllen.
 3. Bedienwege: Kontextmenü auf Eingabefeldern, Shortcut (Ctrl+Shift+L), Popup.
 4. Local-first: kein Scanning ohne User-Intent.
+5. **OTP ohne Passwort-Anker (Amendment, 2026-11-30):** reine 2FA-Seiten
+   (Authelia …/2fa/one-time-password) haben kein Passwortfeld — ohne Anker
+   wird `otpIndex` nur bei starkem Signal gewählt (`autocomplete=one-time-code`
+   oder eindeutiger Feldname wie `otp`/`totp`/`2fa`; bloßes „code" bleibt
+   unberührt). Split-Slots (eine Ziffer pro Input, Base-UI/react-otp-input)
+   bekommen Ziffer für Ziffer mit Events; Authelias Slot 0 (`maxLength=digits`)
+   bekommt den ganzen Code — die Komponente verteilt ihn selbst. Das hidden
+   kombinierte Feld (`aria-hidden`, `tabindex="-1"`) bleibt Fallen-regelgemäß leer.
 
 **Amendment (2026-11-28) — mehrstufige Logins.** Anmelde-Flows sind asynchron
 und mehrstufig: Google zeigt auf `accounts.google.com/v3/signin/identifier` nur

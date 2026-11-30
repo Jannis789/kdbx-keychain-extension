@@ -116,6 +116,78 @@ function deliver(
   return true;
 }
 
+// ---------- Split-OTP (eine Ziffer pro Slot) ----------
+
+const SLOT_PATTERN = /^\^?\\d(?:\{1\})?\$?$/;
+const SLOT_INPUTMODE = /^numeric$/i;
+
+function isOtpSlot(el: HTMLInputElement): boolean {
+  return (
+    el.maxLength === 1 ||
+    SLOT_INPUTMODE.test(el.inputMode || '') ||
+    SLOT_PATTERN.test(el.getAttribute('pattern') ?? '')
+  );
+}
+
+/**
+ * Slot-Gruppe um `el` — mind. zwei einstellige Ziffern-Inputs im selben
+ * Formular/Container. Slot 1..n einer Komponente sind oft tabindex="-1"
+ * (nur der aktive ist fokussierbar) und fallen damit unter die Fallen-Regel —
+ * absichtlich: Authelias Slot 0 hat maxLength=digits, schluckt den ganzen Code
+ * und verteilt ihn selbst; hier muss die Gruppe also gar nicht erst aufgehen.
+ */
+function otpSlotGroup(el: HTMLInputElement): HTMLInputElement[] | null {
+  const root = el.closest('form') ?? el.closest('[role="group"]') ?? el.parentElement;
+  if (!root || !isOtpSlot(el)) return null;
+  const slots: HTMLInputElement[] = [];
+  for (const inp of Array.from(root.querySelectorAll('input')) as HTMLInputElement[]) {
+    if (inp === el) {
+      slots.push(inp);
+      continue;
+    }
+    if (inp.type === 'password' || inp.type === 'email' || inp.type === 'hidden') continue;
+    if (!isVisible(inp) || !isOtpSlot(inp)) continue;
+    slots.push(inp);
+  }
+  if (slots.length < 2) return null;
+  slots.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+  return slots;
+}
+
+/**
+ * TOTP ausliefern. Split-OTP-Flows (react-otp-input & Co.) rendern eine Ziffer
+ * pro Slot → Ziffer für Ziffer mit Events füllen. Sonst bekommt das eine Feld
+ * den ganzen Code (Authelia/Base-UI spliced intern auf alle Slots).
+ */
+function deliverOtp(
+  current: Job,
+  el: HTMLInputElement | undefined,
+  value: string | undefined,
+): boolean {
+  if (!value || !el) return false;
+  if (current.filled.totp) return true;
+  const slots = otpSlotGroup(el);
+  if (slots) {
+    const digits = Array.from(value);
+    let delivered = false;
+    for (let i = 0; i < Math.min(slots.length, digits.length); i++) {
+      const slot = slots[i]!;
+      if (slot.value !== '') {
+        delivered = true; // Mensch war schneller — Rest weiterlesen
+        continue;
+      }
+      if (!setNativeValue(slot, digits[i]!)) break;
+      delivered = true;
+    }
+    current.filled.totp = delivered;
+    return delivered;
+  }
+  if (el.value !== '') return false;
+  if (!setNativeValue(el, value)) return false;
+  current.filled.totp = true;
+  return true;
+}
+
 function pump(): void {
   const current = job;
   if (!current) return;
@@ -130,7 +202,7 @@ function pump(): void {
 
   deliver(current, at(pick.usernameIndex), current.values.username, 'username');
   deliver(current, at(pick.passwordIndex), current.values.password, 'password');
-  deliver(current, at(pick.otpIndex), current.values.totp, 'totp');
+  deliverOtp(current, at(pick.otpIndex), current.values.totp);
   if (result(current).pending === false) stop();
 }
 

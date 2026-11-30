@@ -15,10 +15,13 @@ export interface DebugLogEntry {
   msg: string;
 }
 
+/** Empfänger für Diagnose-Zeilen (der Vault loggt darüber, ADR: Debug-Log). */
+export type DebugSink = (msg: string) => void;
+
 const KEY = 'kdbx.debugLog';
 const MAX = 80;
 
-let sink: ((msg: string) => void) | null = null;
+let sink: DebugSink | null = null;
 
 /** Einmal beim SW-Start binden; danach dlog() aus beliebigem Kontext. */
 export function initDebugLog(kv: KVStore): void {

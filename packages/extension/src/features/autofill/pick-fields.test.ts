@@ -127,4 +127,44 @@ describe('pickLoginFields', () => {
     expect(pick.passwordIndex).toBe(1);
     expect(pick.usernameIndex).toBeNull();
   });
+
+  // ---------- Reine 2FA-Seiten (kein Passwortfeld) ----------
+
+  it('Authelia-2FA-Seite: OTP-Slot ohne Passwortfeld wird gewählt', () => {
+    // Echte Attribute der Authelia 2FA-Seite (Base-UI-OTPField, 2026-11-30):
+    // Slot 0 trägt autocomplete="one-time-code" und maxLength=digits; die
+    // Slots 1..5 haben tabindex="-1" und kommen im Scan gar nicht erst an.
+    const fields = [field({ id: ':r0:', autocomplete: 'one-time-code' })];
+    expect(pickLoginFields(fields)).toEqual({
+      usernameIndex: null,
+      passwordIndex: null,
+      otpIndex: 0,
+    });
+  });
+
+  it('reine 2FA-Seite: eindeutiger Feldname (otp/totp) genügt', () => {
+    const fields = [
+      field({ kind: 'tel', id: 'totp', name: 'totp', placeholder: '6-stelliger Code' }),
+    ];
+    const pick = pickLoginFields(fields);
+    expect(pick.otpIndex).toBe(0);
+    expect(pick.usernameIndex).toBeNull();
+  });
+
+  it('ohne Passwortfeld bleibt bloßes „code“ unberührt (Gutschein-Falle)', () => {
+    const fields = [field({ id: 'voucher-code', name: 'code' })];
+    const pick = pickLoginFields(fields);
+    expect(pick.otpIndex).toBeNull();
+    expect(pick.usernameIndex).toBeNull();
+  });
+
+  it('Authelia-2FA + Suchfeld: nur der OTP-Slot wird gewählt', () => {
+    const fields = [
+      field({ name: 'q', id: 'search', ariaLabel: 'Suche' }),
+      field({ id: ':r0:', autocomplete: 'one-time-code' }),
+    ];
+    const pick = pickLoginFields(fields);
+    expect(pick.otpIndex).toBe(1);
+    expect(pick.usernameIndex).toBeNull();
+  });
 });

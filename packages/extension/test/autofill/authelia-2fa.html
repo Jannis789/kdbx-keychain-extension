@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Authelia — One-Time Password (Nachbau)</title>
+  </head>
+  <body>
+    <!-- Attribute von https://…/authelia/2fa/one-time-password (Base-UI-OTPField,
+         Bundle OTPDial.QqPdLoh7.js, 2026-11-30 abgerufen): 6 einstellige Slots,
+         nur Slot 0 hat autocomplete="one-time-code" + maxLength=digits und ist
+         tabindex="0"; die Slots 1..5 tragen tabindex="-1" (der aktive Slot
+         wandert mit). Dazu rendert die Komponente ein hidden kombiniertes Feld
+         mit dem vollen Code (aria-hidden + tabindex="-1") — fürs Content-Script
+         eine Falle, die es nie zu beschreiben gilt. Kein Passwortfeld auf der
+         Seite: der Background schickt trotzdem username/password mit (mehr-
+         stufiger Vertrag), die hier leer bleiben müssen.
+         Der React-Handler verteilt den Code intern auf alle Slots — das kann
+         der statische Nachbau nicht; geprüft wird die DOM-Seite: Slot 0 erhält
+         den ganzen Code, Fallen bleiben leer, nichts ist pending. -->
+    <main id="stage">
+      <span id="otp-input">
+        <label for="otp-dial" class="sr-only">Enter One-Time Password</label>
+        <div role="group" aria-labelledby="otp-dial">
+          <input type="text" id="otp-dial" autocomplete="one-time-code" inputmode="numeric"
+                 pattern="\d{1}" maxlength="6" />
+          <input type="text" id="otp-dial-2" autocomplete="off" inputmode="numeric" tabindex="-1" />
+          <input type="text" id="otp-dial-3" autocomplete="off" inputmode="numeric" tabindex="-1" />
+          <input type="text" id="otp-dial-4" autocomplete="off" inputmode="numeric" tabindex="-1" />
+          <input type="text" id="otp-dial-5" autocomplete="off" inputmode="numeric" tabindex="-1" />
+          <input type="text" id="otp-dial-6" autocomplete="off" inputmode="numeric" tabindex="-1" />
+          <input type="text" id="otp-dial-hidden-input" name="otp" autocomplete="one-time-code"
+                 aria-hidden="true" tabindex="-1" style="display:none" />
+        </div>
+      </span>
+      <button type="button" id="verify">Verify</button>
+    </main>
+
+    <script src="harness.js"></script>
+    <script src="content.js"></script>
+    <script>
+      const { check, fill, log, val, scenario } = window.__kdbx;
+
+      const r = fill({ username: 'jannis', password: 'geheim-123', totp: '123456' });
+      check('slot0-ganzer-code', val('#otp-dial') === '123456', val('#otp-dial'));
+      check('falle-leer', val('#otp-dial-hidden-input') === '');
+      check('slot2-bleibt-leer', val('#otp-dial-2') === '');
+      check('ergebnis-totp', r.totp === true, r);
+      check('username-offen', r.username === false, r);
+      check('pending', r.pending === true, r);
+
+      window.__kdbx.after(400, () => { window.__kdbx.summary(); log('done'); });
+    </script>
+  </body>
+</html>
