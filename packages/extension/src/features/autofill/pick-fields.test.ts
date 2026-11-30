@@ -167,4 +167,21 @@ describe('pickLoginFields', () => {
     expect(pick.otpIndex).toBe(1);
     expect(pick.usernameIndex).toBeNull();
   });
+
+  it('Google-2FA-Challenge: totpPin trotz autocomplete=off', () => {
+    // Echte Attribute der Google-TOTP-Challenge (2026-11-30): kein Passwortfeld,
+    // autocomplete="off" — der strenge Anker matcht „totp" im name/id. Das Feld
+    // darf gleichzeitig nicht als Benutzername durchgehen (Code-Falle-Regel).
+    const fields = [
+      field({
+        kind: 'tel',
+        id: 'totpPin',
+        name: 'totpPin',
+        autocomplete: 'off',
+        ariaLabel: 'Code eingeben',
+      }),
+    ];
+    const pick = pickLoginFields(fields);
+    expect(pick).toEqual({ usernameIndex: null, passwordIndex: null, otpIndex: 0 });
+  });
 });

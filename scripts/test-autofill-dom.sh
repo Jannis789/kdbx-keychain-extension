@@ -62,9 +62,10 @@ run twitch twitch-login.html
 run youtube-modal youtube-signin.html
 run authelia-otp authelia-2fa.html
 run otp-split otp-split.html
+run google-totp google-totp.html
 
 if [[ $fail -ne 0 ]]; then
   echo "✗ Autofill-DOM-Test fehlgeschlagen"
   exit 1
 fi
-echo "✓ Autofill-DOM-Test grün (Szenarien: google-identity, google-nav, twitch, youtube-modal, authelia-otp, otp-split)"
+echo "✓ Autofill-DOM-Test grün (Szenarien: google-identity, google-nav, twitch, youtube-modal, authelia-otp, otp-split, google-totp)"

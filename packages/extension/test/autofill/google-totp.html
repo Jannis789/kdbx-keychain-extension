@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <title>Google 2FA-Challenge — TOTP (Nachbau)</title>
+  </head>
+  <body>
+    <!-- Attribute der echten Google-TOTP-Challenge (2026-11-30): type="tel"
+         mit autocomplete="off" und pattern="[0-9 ]*" — Google ist ein Hund.
+         Kein Passwortfeld auf der Seite (Challenge-Schritt 3): das Feld wird
+         über den strengen Anker gefunden („totp" im name/id). Ein einziges
+         Feld → ganzer Code hinein, kein Split-Slot. -->
+    <main id="stage">
+      <h1>2-Schritt-Bestätigung</h1>
+      <input type="tel" pattern="[0-9 ]*" class="whsOnd zHQkBf" jsname="YPqjbf"
+             autocomplete="off" spellcheck="false" tabindex="0" aria-label="Code eingeben"
+             aria-describedby="c15" name="totpPin" aria-disabled="false" autocapitalize="off"
+             id="totpPin" autocorrect="off" dir="ltr" data-initial-dir="ltr" data-initial-value="" />
+      <button type="button" id="next">Weiter</button>
+    </main>
+
+    <script src="harness.js"></script>
+    <script src="content.js"></script>
+    <script>
+      const { check, fill, log, val, scenario } = window.__kdbx;
+
+      // Googles JS hört auf input-Events (Native-Setter-Pfad) — mitzählen.
+      let inputEvents = 0;
+      document.getElementById('totpPin').addEventListener('input', () => { inputEvents++; });
+
+      const r = fill({ username: 'jannis@example.org', password: 'geheim-123', totp: '123456' });
+      check('totppin-ganzer-code', val('#totpPin') === '123456', val('#totpPin'));
+      check('input-event-angekommen', inputEvents >= 1, inputEvents);
+      check('ergebnis-totp', r.totp === true, r);
+
+      window.__kdbx.after(400, () => { window.__kdbx.summary(); log('done'); });
+    </script>
+  </body>
+</html>
