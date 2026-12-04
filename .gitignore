@@ -18,3 +18,6 @@ out/
 
 # Test-Artefakt des DOM-Harness (scripts/test-autofill-dom.sh kopiert es)
 packages/extension/test/autofill/content.js
+
+# Release-Artefakte (notes + zips/xpi, werden als GH-Assets hochgeladen)
+release/
