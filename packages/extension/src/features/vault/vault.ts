@@ -6,7 +6,10 @@
  * jederzeit sterben — beim nächsten Zugriff wird aus der Session rekonstruiert
  * (deshalb „stay open“ über SW-Neustarts). Auf Disk (storage.local) liegt der
  * verschlüsselte KDBX-Cache und das **importierte Keyfile** (Amendment
- * Keyfile: wie Tusk, nie übertragen) — nie das Master-Passwort.
+ * Keyfile: wie Tusk, nie übertragen) — nie das Master-Passwort. Eine einzige
+ * Ausnahme erlaubt „restart in: never“ (ADR-004-Amendment): dann liegt das
+ * Passwort zusätzlich als Spiegel in storage.local und der Tresor öffnet sich
+ * nach dem Browser-Neustart selbst wieder.
  *
  * Sync (ADR-005): nach jeder Mutation sofortiger rev-basierter Push; ein
  * fremder Stand ohne eigene Änderungen ist die neuere Version (kein Konflikt).
@@ -90,6 +93,11 @@ interface ConflictState {
 export const AUTO_LOCK_ALARM = 'kdbx-auto-lock';
 
 const KEY = {
+  /**
+   * Zugangsdaten (Stay-open). Session = immer; der gleiche Schlüssel in
+   * storage.local ist der Spiegel für „restart in: never“ — sonst existiert
+   * er dort nicht (ADR-004-Amendment).
+   */
   creds: 'kdbx.creds',
   bytes: 'kdbx.bytes',
   activity: 'kdbx.activity',
@@ -188,14 +196,36 @@ export class Vault {
     this.dirty = (await this.deps.local.get(KEY.dirty)) === true;
     this.out(`init: remotePath=${this.settings.remotePath} dirty=${this.dirty}`);
     // Stay-open (ADR-004): SW-Neustart → aus storage.session rekonstruieren.
-    const creds = (await this.deps.session.get(KEY.creds)) as StoredCreds | undefined;
+    // „restart in: never“ (Amendment): nach dem Browser-Neustart ist die
+    // Session leer — dann den Platten-Spiegel in die Session übernehmen und
+    // aus dem Ciphertext-Cache öffnen; der Tresor entsperrt sich damit selbst.
     const keyfile = await this.storedKeyfile();
-    const bytes = (await this.deps.session.get(KEY.bytes)) as string | undefined;
+    const mirror = this.persistsCreds
+      ? ((await this.deps.local.get(KEY.creds)) as StoredCreds | undefined)
+      : undefined;
+    let creds = (await this.deps.session.get(KEY.creds)) as StoredCreds | undefined;
+    let bytes = (await this.deps.session.get(KEY.bytes)) as string | undefined;
+    if (!creds && mirror) {
+      creds = mirror;
+      await this.deps.session.set(KEY.creds, mirror);
+    }
+    if (creds && !bytes) {
+      bytes = (await this.deps.local.get(KEY.cache)) as string | undefined;
+    }
     if (creds && bytes) {
       try {
         this.db = await this.openDb(decodeBase64(bytes), creds.password, keyfile);
+        if (mirror) {
+          // Der Spiegel ist jetzt Session: ab dem nächsten SW-Neustart greift
+          // wieder der normale Stay-open-Pfad.
+          await this.deps.session.set(KEY.bytes, bytes);
+          await this.deps.session.set(KEY.activity, this.now());
+          this.out('init: Tresor aus Platten-Spiegel wieder geöffnet (restart in: never)');
+        }
       } catch {
-        await this.clearSession(); // Session passt nicht mehr → sauber sperren
+        // Restore fehlgeschlagen = Zugangsdaten passen nicht mehr → sauber
+        // sperren; auch der Spiegel ist dann tot (Fail closed, kein Raten).
+        await this.clearCreds();
         this.out('init: Session-Restore fehlgeschlagen → gesperrt');
       }
     }
@@ -215,6 +245,26 @@ export class Vault {
     await this.deps.session.remove(KEY.creds);
     await this.deps.session.remove(KEY.bytes);
     await this.deps.session.remove(KEY.activity);
+  }
+
+  /**
+   * Sperren räumt Zugangsdaten **überall** auf: Session und Platten-Spiegel
+   * („restart in: never“). Wer sperrt — egal ob manuell oder weil die Daten
+   * nicht mehr passen — hat danach wirklich einen geschlossenen Tresor.
+   */
+  private async clearCreds(): Promise<void> {
+    await this.clearSession();
+    await this.deps.local.remove(KEY.creds);
+  }
+
+  /** Auto-Lock-Fenster in Minuten — nur Minuten-Optionen sperren nach Inaktivität. */
+  private autoLockMinutes(): number {
+    return typeof this.settings.restartIn === 'number' ? this.settings.restartIn : 0;
+  }
+
+  /** „restart in: never“: Passwort-Spiegel auf der Platte (ADR-004-Amendment). */
+  private get persistsCreds(): boolean {
+    return this.settings.restartIn === 'never';
   }
 
   // ---------- Snapshot ----------
@@ -311,6 +361,10 @@ export class Vault {
     await this.deps.session.set(KEY.creds, stored);
     await this.deps.session.set(KEY.bytes, b64);
     await this.deps.session.set(KEY.activity, this.now());
+    // „restart in: never“: Passwort-Spiegel auf die Platte (Amendment); bei
+    // jeder anderen Option einen etwaigen alten Spiegel entsorgen.
+    if (this.persistsCreds) await this.deps.local.set(KEY.creds, stored);
+    else await this.deps.local.remove(KEY.creds);
     await this.scheduleAutoLock();
   }
 
@@ -337,7 +391,7 @@ export class Vault {
   async lock(): Promise<void> {
     this.db = null;
     this.conflict = null;
-    await this.clearSession();
+    await this.clearCreds();
     await this.deps.alarms.clear(AUTO_LOCK_ALARM);
   }
 
@@ -348,8 +402,9 @@ export class Vault {
   }
 
   private async scheduleAutoLock(): Promise<void> {
-    if (this.settings.autoLockMinutes > 0) {
-      await this.deps.alarms.create(AUTO_LOCK_ALARM, this.settings.autoLockMinutes * 60);
+    const minutes = this.autoLockMinutes();
+    if (minutes > 0) {
+      await this.deps.alarms.create(AUTO_LOCK_ALARM, minutes * 60);
     } else {
       await this.deps.alarms.clear(AUTO_LOCK_ALARM);
     }
@@ -359,7 +414,7 @@ export class Vault {
   async checkAutoLock(): Promise<boolean> {
     await this.init();
     if (!this.db) return false;
-    const windowMs = this.settings.autoLockMinutes * 60_000;
+    const windowMs = this.autoLockMinutes() * 60_000;
     if (windowMs <= 0) return false;
     const activity = await this.deps.session.get(KEY.activity);
     const elapsed = this.now() - (typeof activity === 'number' ? activity : this.now());
@@ -737,10 +792,27 @@ export class Vault {
     await this.init();
     const next = mergeSettings(this.settings, patch);
     if (next.remotePath !== this.settings.remotePath) await this.resetSyncLink();
+    const restartChanged = next.restartIn !== this.settings.restartIn;
     this.settings = next;
     await this.deps.local.set(KEY.settings, this.settings);
+    if (restartChanged) await this.applyRestartPolicy();
     await this.scheduleAutoLock();
     return this.settings;
+  }
+
+  /**
+   * Restart-in-Wechsel auf den Passwort-Spiegel anwenden: „never“ schreibt ihn
+   * (offener Tresor vorausgesetzt — gesperrt schreibt ihn der nächste Unlock),
+   * jede andere Option entfernt ihn. Die Session bleibt unberührt: am RAM
+   * ändert die Einstellung nichts.
+   */
+  private async applyRestartPolicy(): Promise<void> {
+    if (this.persistsCreds) {
+      const creds = (await this.deps.session.get(KEY.creds)) as StoredCreds | undefined;
+      if (creds) await this.deps.local.set(KEY.creds, creds);
+    } else {
+      await this.deps.local.remove(KEY.creds);
+    }
   }
 
   /**

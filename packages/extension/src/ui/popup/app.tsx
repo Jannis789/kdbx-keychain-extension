@@ -127,10 +127,18 @@ function IconButton({
   );
 }
 
-/** Kopier-Button für ein Entry-Feld (✓-Feedback + Toast). */
+/** Feldtypisches Icon: die Kopier-Aktion ist so auf einen Blick erkennbar. */
+function copyIcon(field: CopyableField): string {
+  if (field === 'username') return USER_SVG;
+  if (field === 'password') return KEY_SVG;
+  if (field === 'totp') return CLOCK_SVG;
+  return COPY_SVG; // custom:* — Kopie bleibt Kopie
+}
+
+/** Kopier-Button für ein Entry-Feld (feldtypisches Icon, ✓-Feedback + Toast). */
 function CopyButton({ entryId, field, title = 'Kopieren' }: { entryId: string; field: CopyableField; title?: string }) {
   const copy = useCopy();
-  return <IconButton svg={COPY_SVG} title={title} flash action={() => copy(entryId, field)} />;
+  return <IconButton svg={copyIcon(field)} title={title} flash action={() => copy(entryId, field)} />;
 }
 
 /** Öffnet eine URL in neuem Tab. */

@@ -1,5 +1,5 @@
 /**
- * Options-Seite: Dropbox-Verbindung, Dateien, Auto-Lock.
+ * Options-Seite: Dropbox-Verbindung, Dateien, „Restart in“ (Tresor-Sperrung).
  *
  * Aufbau = Reihenfolge der Einrichtung: erst die Verbindung, dann die Dateien,
  * dann der Rest. Alles Seltene (Redirect-URI, freie Pfade) steckt in
@@ -13,6 +13,7 @@
  * (rev-basiert, ADR-005), das Keyfile wird einmal importiert und bleibt lokal.
  */
 import type { RemoteFile } from '@kdbx-keychain/core';
+import { RESTART_MINUTES, type Settings } from '@kdbx-keychain/core';
 import { encodeBase64 } from '../../shared/base64';
 import { callBackground } from '../../platform/ipc';
 import type { Snapshot } from '../../shared/messages';
@@ -22,7 +23,7 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 const KDBX_SUFFIXES = ['.kdbx'];
 
 const statusEl = $('dropbox-status');
-const autolockIn = $<HTMLInputElement>('set-autolock');
+const restartSel = $<HTMLSelectElement>('set-restart');
 const remotePathIn = $<HTMLInputElement>('set-remotepath');
 const pickIn = $<HTMLSelectElement>('pick-remotepath');
 const keyFileIn = $<HTMLInputElement>('pick-keyfile');
@@ -58,7 +59,7 @@ function applySnapshot(snap: Snapshot): void {
   $('btn-connect').hidden = connected;
   $('btn-disconnect').hidden = !connected;
 
-  autolockIn.value = String(snap.settings.autoLockMinutes);
+  selectValue(restartSel, String(snap.settings.restartIn));
   remotePathIn.value = snap.settings.remotePath;
   currentPath = snap.settings.remotePath;
   selectValue(pickIn, currentPath);
@@ -217,11 +218,22 @@ $('btn-clear-keyfile').addEventListener('click', async () => {
 
 // ---------- Sicherheit ----------
 
-autolockIn.addEventListener('change', async () => {
+/** Select-Wert → RestartIn; alles, was nicht reinpasst, bleibt unverändert. */
+function parseRestartIn(raw: string): Settings['restartIn'] | undefined {
+  if (raw === 'every-launch' || raw === 'never') return raw;
+  const minutes = Number(raw);
+  return (RESTART_MINUTES as readonly number[]).includes(minutes)
+    ? (minutes as Settings['restartIn'])
+    : undefined;
+}
+
+restartSel.addEventListener('change', async () => {
+  const restartIn = parseRestartIn(restartSel.value);
+  if (!restartIn) return;
   try {
     const res = await callBackground<{ snapshot: Snapshot }>({
       type: 'SET_SETTINGS',
-      patch: { autoLockMinutes: Number(autolockIn.value) },
+      patch: { restartIn },
     });
     applySnapshot(res.snapshot);
     toast('Gespeichert');

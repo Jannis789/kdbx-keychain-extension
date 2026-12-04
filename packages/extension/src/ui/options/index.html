@@ -104,12 +104,25 @@
       <div class="card">
         <h2>Sicherheit</h2>
         <div class="grid">
-          <label for="set-autolock">Auto-Lock (Minuten)</label>
-          <input id="set-autolock" type="number" min="0" max="1440" step="1" />
+          <label for="set-restart">Tresor sperrt in</label>
+          <select id="set-restart">
+            <option value="1">1 Minute</option>
+            <option value="3">3 Minuten</option>
+            <option value="5">5 Minuten</option>
+            <option value="10">10 Minuten</option>
+            <option value="15">15 Minuten</option>
+            <option value="30">30 Minuten</option>
+            <option value="every-launch">bei jedem Browserstart</option>
+            <option value="never">nie</option>
+          </select>
         </div>
         <p class="note">
-          0 = nie. Stay-open (ADR-004): Der Schlüssel liegt nur im RAM (storage.session) —
-          nach Browser-Neustart einmal entsperren.
+          Minuten = Inaktivität bis zum Sperren („stay open“ nur im RAM, ADR-004).
+          „Bei jedem Browserstart“ hält den Tresor die ganze Browser-Session offen.
+          „Nie“ speichert das Master-Passwort zusätzlich <strong>auf dieser
+          Festplatte</strong> (storage.local, ADR-004-Amendment) und öffnet den
+          Tresor nach jedem Neustart selbst wieder — bequem, aber der Schutz
+          der Festplatte ist dann das Master-Passwort allein.
         </p>
       </div>
 

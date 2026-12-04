@@ -47,7 +47,8 @@ Kleine Überschneidungen sind ok (z. B. rclone-Setup parallel zu Phase 1), aber
   Create/Edit/Delete (inkl. TOTP-Entfernen), Sync-Status + Konflikt-Dialog
 - ✅ Auto-Fill v1: Content-Script-Heuristik (pure getestet: Anker-Regel,
   autocomplete-Priorität, Captcha-Negativliste) + Kontextmenü + Ctrl+Shift+L
-- ✅ Options-Seite: Auto-Lock-Minuten, Clipboard-Clear-Sekunden, Remote-Pfad,
+- ✅ Options-Seite: Restart-in-Setting „Tresor sperrt in“ (1/3/5/10/15/30 Minuten,
+      bei jedem Browserstart, nie; 2026-12 replaces Auto-Lock-Minuten), Clipboard-Clear-Sekunden, Remote-Pfad,
   Dropbox-Connect (PKCE via `chrome.identity`) + Refresh-Token-Import
 - ✅ Build: esbuild + Manifest-Transform für chrome/firefox; `__DROPBOX_APP_KEY__`
   aus agenix-Env (`scripts/build-extension.sh`); Extension-ID gepinnt (public
@@ -113,4 +114,7 @@ Kleine Überschneidungen sind ok (z. B. rclone-Setup parallel zu Phase 1), aber
 - **D2** Chrome zuerst, Firefox direkt danach (eine Codebasis, ADR-001)
 - **D3** Bibliothek: **✅ entschieden 2026-11-25: kdbxweb** statt keepass-rs
   (Begründung: ADR-003; Rust→WASM-Parität, eine Toolchain, reifere Edit-API)
-- **D4** Stay-open endet mit Browser-Ende — kein Key auf Disk (ADR-004)
+- **D4** ✅ revidiert 2026-12-04: Setting „restart in“ — Default `never` hält den
+  Tresor über Browser-Neustarts offen (Passwort-Spiegel in `storage.local`,
+  ADR-004-Amendment); die Minuten-Optionen und `every-launch` bleiben ohne
+  Key auf Disk.

@@ -87,7 +87,7 @@ kdbxweb sitzt nur hinter dem `DatabasePort`-Interface (packages/core/src/types.t
   Auf Disk (`storage.local`) liegt der **Ciphertext-Cache** (KDBX bleibt
   AES-256/Argon2-geschützt) und das **importierte Keyfile** (Amendment unten) —
   nie das Passwort oder der abgeleitete Key.
-  Auto-Lock nach Inaktivität (Default 15 min, konfigurierbar; `chrome.alarms`).
+  Sperrung über das Setting „restart in“ (`chrome.alarms`, s. Amendment unten).
 - **Desktop:** gsecrets läuft dauerhaft (GNOME-Autostart) und hält die DB offen.
 - **Bewusst NICHT:** Master-Passwort oder abgeleiteter Key auf Disk
   (`storage.local`, Datei, Keyring). „Always open über Neustarts“ wäre nur damit
@@ -104,6 +104,20 @@ Keyfile im selben Cloud-Konto wie die KDBX ist kein zweiter Faktor mehr, der
 Datei-Ort schützt nicht (KeePass-Doku: geheim muss der *Inhalt* bleiben), und
 wer Dateizugriff hat, liest die Originaldatei ohnehin. Preis: eine zusätzliche
 Kopie im Browserprofil — die „entfernen" löscht.
+
+**Amendment (2026-12-04) — „Restart in“ (Vault-Timeout wie Bitwarden).** Das
+Setting `restartIn` bestimmt, wann der Tresor nach dem Entsperren wieder
+sperrt: **1/3/5/10/15/30 Minuten** Inaktivität (Auto-Lock-Alarm — ersetzt das
+alte Zahlenfeld `autoLockMinutes`; Migration: 0 → `every-launch`, Passung →
+Minuten, Rest → 15), **`every-launch`** (offen bis zum Browser-Ende, einmal
+pro Browserstart entsperren — bisheriges Verhalten bei `0`) oder **`never`**
+(dauerhaft offen; **Default**, Nutzungsentscheid 2026-12-04). `never` revidiert
+das „Bewusst NICHT“ oben *bewusst*: das Master-Passwort liegt dann als Spiegel
+in `storage.local` und `doInit()` öffnet den Tresor nach dem Browser-Neustart
+aus Spiegel + Ciphertext-Cache selbst. Manuelles Sperren und ein
+Policy-Wechsel entfernen den Spiegel; ein toter Spiegel (Passwort woanders
+geändert) sperrt und entsorgt ihn. Preis: der Schutz des Browserprofils ist
+das Master-Passwort allein — die Options-Seite warnt sichtbar davor.
 
 ### ADR-005 — Sync & Konflikte
 Optimistische Nebenläufigkeit: vor jedem Upload wird die Dropbox-`rev` über

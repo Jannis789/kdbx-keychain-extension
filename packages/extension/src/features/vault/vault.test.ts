@@ -234,9 +234,10 @@ function decodeState(bytes: Uint8Array): FakeDbState {
 // ---------- Tests ----------
 
 describe('Vault — Unlock/Lock (ADR-004)', () => {
-  it('Entsperren aus Cache legt Zugangsdaten ausschließlich in der Session ab', async () => {
+  it('„every-launch“: Zugangsdaten nur in der Session, nie auf Disk', async () => {
     const f = makeFixture();
     await seedCache(f.local, 's1', { e1: { title: 'Demo' } });
+    await f.vault.setSettings({ restartIn: 'every-launch' });
     await f.vault.unlock(MASTER);
 
     expect(f.vault.unlocked).toBe(true);
@@ -245,6 +246,17 @@ describe('Vault — Unlock/Lock (ADR-004)', () => {
     // NIE auf Disk:
     expect(f.local.dump().has(K.creds)).toBe(false);
     expect((await f.local.get('kdbx.password')) ?? null).toBeNull();
+  });
+
+  it('„never“ (Default): Passwort-Spiegel zusätzlich in storage.local', async () => {
+    const f = makeFixture();
+    await seedCache(f.local, 's1', { e1: { title: 'Demo' } });
+    await f.vault.unlock(MASTER);
+
+    const creds = (await f.session.get(K.creds)) as { password?: string } | undefined;
+    const mirror = (await f.local.get(K.creds)) as { password?: string } | undefined;
+    expect(creds?.password).toBe(MASTER);
+    expect(mirror?.password).toBe(MASTER); // ADR-004-Amendment „restart in“
   });
 
   it('Service-Worker-Neustart: neue Vault-Instanz rekonstruiert aus storage.session', async () => {
@@ -520,7 +532,10 @@ describe('Vault — Auto-Lock (ADR-004)', () => {
     const f = makeFixture();
     await seedCache(f.local, 's1', { e1: { title: 'Demo' } });
     f.setTime(1_000);
-    await f.vault.unlock(MASTER); // activity = 1000, Fenster 15 min
+    await f.vault.unlock(MASTER);
+    await f.vault.setSettings({ restartIn: 15 }); // Minuten-Option aktiviert den Alarm
+    expect(f.alarms.created.at(-1)).toEqual({ name: AUTO_LOCK_ALARM, delaySeconds: 15 * 60 });
+    expect(f.local.dump().has(K.creds)).toBe(false); // Wechsel weg von „never“ räumt den Spiegel
 
     f.setTime(1_000 + 14 * 60_000);
     expect(await f.vault.checkAutoLock()).toBe(false);
@@ -532,16 +547,66 @@ describe('Vault — Auto-Lock (ADR-004)', () => {
     expect(await f.session.get(K.creds)).toBeUndefined();
   });
 
-  it('Auto-Lock 0 = nie; touch schiebt das Fenster hinaus', async () => {
+  it('„every-launch“/„never“ = kein Inaktivitäts-Lock; touch schiebt das Fenster hinaus', async () => {
     const f = makeFixture();
     await seedCache(f.local, 's1', { e1: { title: 'Demo' } });
     await f.vault.unlock(MASTER);
-    await f.vault.setSettings({ autoLockMinutes: 0 });
+    await f.vault.setSettings({ restartIn: 'every-launch' });
     expect(f.alarms.cleared).toContain(AUTO_LOCK_ALARM);
 
     f.setTime(1_000 + 60 * 60_000); // 1 Stunde später
     expect(await f.vault.checkAutoLock()).toBe(false);
     expect(f.vault.unlocked).toBe(true);
+  });
+});
+
+describe('Vault — „restart in: never“ (ADR-004-Amendment)', () => {
+  it('Browser-Neustart: Tresor öffnet sich aus dem Platten-Spiegel selbst', async () => {
+    const f = makeFixture();
+    await seedCache(f.local, 's1', { e1: { title: 'Demo' } });
+    await f.vault.unlock(MASTER);
+    await f.vault.createEntry({ title: 'Neu nach Restart' }); // Cache = aktueller Stand
+
+    // „Browser-Neustart“: storage.session ist leer, storage.local bleibt (Cache + Spiegel).
+    const revived = new Vault({ ...f.deps, session: memKV() });
+    expect((await revived.snapshot()).unlocked).toBe(true);
+    expect((await revived.list()).map((e) => e.fields.title)).toContain('Neu nach Restart');
+  });
+
+  it('manuelles Sperren entfernt auch den Spiegel — danach wirklich zu', async () => {
+    const f = makeFixture();
+    await seedCache(f.local, 's1', { e1: { title: 'Demo' } });
+    await f.vault.unlock(MASTER);
+    expect(f.local.dump().has(K.creds)).toBe(true);
+
+    await f.vault.lock();
+    expect(f.session.dump().has(K.creds)).toBe(false);
+    expect(f.local.dump().has(K.creds)).toBe(false);
+    expect((await new Vault({ ...f.deps, session: memKV() }).snapshot()).unlocked).toBe(false);
+  });
+
+  it('toter Spiegel (Passwort gewechselt) → gesperrt, Spiegel entsorgt', async () => {
+    const f = makeFixture();
+    await seedCache(f.local, 's1', { e1: { title: 'Demo' } });
+    await f.vault.unlock(MASTER);
+    // Simuliert: Passwort wurde woanders geändert, der Spiegel ist alt.
+    await f.local.set(K.creds, { password: 'falsch' });
+
+    const revived = new Vault({ ...f.deps, session: memKV() });
+    expect((await revived.snapshot()).unlocked).toBe(false);
+    expect(f.local.dump().has(K.creds)).toBe(false);
+  });
+
+  it('Wechsel zu „never“ schreibt den Spiegel nach (offener Tresor)', async () => {
+    const f = makeFixture();
+    await seedCache(f.local, 's1', { e1: { title: 'Demo' } });
+    await f.vault.setSettings({ restartIn: 'every-launch' });
+    await f.vault.unlock(MASTER);
+    expect(f.local.dump().has(K.creds)).toBe(false);
+
+    await f.vault.setSettings({ restartIn: 'never' });
+    expect(((await f.local.get(K.creds)) as { password?: string }).password).toBe(MASTER);
+    expect(f.vault.unlocked).toBe(true); // am offenen Tresor ändert sich nichts
   });
 });
 
