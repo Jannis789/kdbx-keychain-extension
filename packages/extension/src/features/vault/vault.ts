@@ -70,6 +70,24 @@ export interface VaultDeps {
 
 interface StoredCreds {
   password?: string;
+  /**
+   * Keyfile, mit dem die Session die Datenbank geöffnet hat — Prefill
+   * (ADR-010) oder Import. Nur in storage.session: jeder Wieder-Zugriff ohne
+   * `unlock()` (adoptRemote beim Pull, Restore nach SW-Neustart) braucht es,
+   * sonst öffnet er ohne Keyfile → InvalidKey → Sperre. Der Platten-Spiegel
+   * trägt es bewusst nicht (ADR-004, siehe diskMirror).
+   */
+  keyfile?: StoredKeyfile;
+}
+
+/**
+ * Platten-Spiegel der Zugangsdaten („restart in: never“): nur das Passwort.
+ * Ein Session-Keyfile bleibt im RAM — das NMH-Prefill liefert es pro Unlock
+ * neu, der Spiegel im Browser-Profil bekommt keine Kopie (ADR-004). Ein
+ * importiertes Keyfile liegt ohnehin separat unter KEY.keyfile.
+ */
+function diskMirror(creds: StoredCreds): StoredCreds {
+  return creds.password ? { password: creds.password } : {};
 }
 
 /**
@@ -199,7 +217,6 @@ export class Vault {
     // „restart in: never“ (Amendment): nach dem Browser-Neustart ist die
     // Session leer — dann den Platten-Spiegel in die Session übernehmen und
     // aus dem Ciphertext-Cache öffnen; der Tresor entsperrt sich damit selbst.
-    const keyfile = await this.storedKeyfile();
     const mirror = this.persistsCreds
       ? ((await this.deps.local.get(KEY.creds)) as StoredCreds | undefined)
       : undefined;
@@ -212,6 +229,7 @@ export class Vault {
     if (creds && !bytes) {
       bytes = (await this.deps.local.get(KEY.cache)) as string | undefined;
     }
+    const keyfile = await this.reopenKeyfile(creds);
     if (creds && bytes) {
       try {
         this.db = await this.openDb(decodeBase64(bytes), creds.password, keyfile);
@@ -346,6 +364,10 @@ export class Vault {
     const keyfile = keyFileBase64
       ? ({ b64: keyFileBase64, name: 'manuell gewählt' } satisfies StoredKeyfile)
       : await this.storedKeyfile();
+    // Keyfile der Session mitführen (nur storage.session): adoptRemote beim
+    // Pull öffnet die Datenbank ohne neuen Unlock-Aufruf und braucht sonst
+    // ein Keyfile, das nur der NMH-Prefill kannte → InvalidKey → Sperre.
+    if (keyfile) stored.keyfile = keyfile;
     this.out(
       `unlock: ${password ? 'mit Passwort' : 'ohne Passwort'}, keyfile=${keyfile ? keyfile.name : 'keins'}, bytes von ${src}` +
         (typeof b64 === 'string' ? ` (len=${b64.length}, sha=${await sha8(decodeBase64(b64))})` : '') +
@@ -363,7 +385,7 @@ export class Vault {
     await this.deps.session.set(KEY.activity, this.now());
     // „restart in: never“: Passwort-Spiegel auf die Platte (Amendment); bei
     // jeder anderen Option einen etwaigen alten Spiegel entsorgen.
-    if (this.persistsCreds) await this.deps.local.set(KEY.creds, stored);
+    if (this.persistsCreds) await this.deps.local.set(KEY.creds, diskMirror(stored));
     else await this.deps.local.remove(KEY.creds);
     await this.scheduleAutoLock();
   }
@@ -375,6 +397,15 @@ export class Vault {
    */
   private async storedKeyfile(): Promise<StoredKeyfile | undefined> {
     return ((await this.deps.local.get(KEY.keyfile)) as StoredKeyfile | undefined) ?? undefined;
+  }
+
+  /**
+   * Keyfile für ein Wieder-Öffnen ohne `unlock()` (adoptRemote, Restore): die
+   * Vorlage der Session geht vor der lokalen Kopie — sonst bleibt ein Keyfile,
+   * das nur der NMH-Prefill kannte, unberücksichtigt.
+   */
+  private async reopenKeyfile(creds?: StoredCreds): Promise<StoredKeyfile | undefined> {
+    return creds?.keyfile ?? (await this.storedKeyfile());
   }
 
   /** Options: Keyfile importieren — eine Kopie bleibt lokal, wie bei Tusk. */
@@ -560,7 +591,7 @@ export class Vault {
    */
   private async adoptRemote(bytes: Uint8Array, rev: string): Promise<void> {
     const stored = (await this.deps.session.get(KEY.creds)) as StoredCreds | undefined;
-    const keyfile = await this.storedKeyfile();
+    const keyfile = await this.reopenKeyfile(stored);
     const db = stored ? await this.openDb(bytes, stored.password, keyfile) : null;
     await this.storeRemoteMirror(bytes, rev);
     if (!db) return;
@@ -809,7 +840,7 @@ export class Vault {
   private async applyRestartPolicy(): Promise<void> {
     if (this.persistsCreds) {
       const creds = (await this.deps.session.get(KEY.creds)) as StoredCreds | undefined;
-      if (creds) await this.deps.local.set(KEY.creds, creds);
+      if (creds) await this.deps.local.set(KEY.creds, diskMirror(creds));
     } else {
       await this.deps.local.remove(KEY.creds);
     }

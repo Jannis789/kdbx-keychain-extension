@@ -707,4 +707,54 @@ describe('Vault — Keyfile (Tusk-Modell: lokal importiert, nie übertragen)', (
     await f.vault.unlock(MASTER, encodeBase64(KEY_BYTES));
     expect(f.vault.unlocked).toBe(true);
   });
+
+  it('Pull übernimmt den Remote-Stand mit dem Prefill-Keyfile der Session (keine InvalidKey-Sperre)', async () => {
+    const f = makeFixture({ keyfile: KEY_BYTES });
+    await seedCache(f.local, 's1', { e1: { title: 'Lokal' } });
+    // NMH-Prefill (ADR-010): Keyfile nur beim Unlock übergeben, nichts importiert.
+    await f.vault.unlock(MASTER, encodeBase64(KEY_BYTES));
+    f.cloud.remoteRev = 'r2';
+    f.cloud.remoteBytes = FakeDb.serialize('remote', { re: { title: 'Remote Entry' } });
+
+    // adoptRemote öffnet ohne neuen unlock() — ohne das Keyfile der Session
+    // wäre das InvalidKey gewesen und hätte den Tresor gesperrt.
+    expect(await f.vault.pull()).toBe('synced');
+    expect((await f.vault.snapshot()).unlocked).toBe(true);
+    expect((await f.vault.list()).map((e) => e.fields.title)).toEqual(['Remote Entry']);
+  });
+
+  it('Service-Worker-Neustart: Prefill-Keyfile der Session öffnet den Tresor wieder', async () => {
+    const f = makeFixture({ keyfile: KEY_BYTES });
+    await seedCache(f.local, 's1', { e1: { title: 'Demo' } });
+    await f.vault.unlock(MASTER, encodeBase64(KEY_BYTES));
+
+    // „Neustart“: gleiche Stores, frische Vault-Instanz. Ohne importiertes
+    // Keyfile darf der Restore nicht an InvalidKey scheitern und sperren.
+    const revived = new Vault({ ...f.deps });
+    expect((await revived.snapshot()).unlocked).toBe(true);
+    expect((await revived.list()).map((e) => e.fields.title)).toEqual(['Demo']);
+  });
+
+  it('„never“: Prefill-Keyfile bleibt in der Session — der Platten-Spiegel trägt nur das Passwort', async () => {
+    const f = makeFixture({ keyfile: KEY_BYTES });
+    await seedCache(f.local, 's1', {});
+    await f.vault.unlock(MASTER, encodeBase64(KEY_BYTES));
+
+    const creds = (await f.session.get(K.creds)) as { keyfile?: { b64: string } };
+    expect(creds.keyfile?.b64).toBe(encodeBase64(KEY_BYTES));
+    // ADR-004: das Keyfile kommt pro Unlock aus dem NMH-Prefill — keine Kopie
+    // im Browser-Profil, der Spiegel trägt weiterhin nur das Passwort.
+    expect(await f.local.get(K.creds)).toEqual({ password: MASTER });
+  });
+
+  it('Wechsel zu „never“ schreibt den Spiegel ohne das Prefill-Keyfile', async () => {
+    const f = makeFixture({ keyfile: KEY_BYTES });
+    await seedCache(f.local, 's1', {});
+    await f.vault.setSettings({ restartIn: 'every-launch' });
+    await f.vault.unlock(MASTER, encodeBase64(KEY_BYTES));
+
+    await f.vault.setSettings({ restartIn: 'never' });
+
+    expect(await f.local.get(K.creds)).toEqual({ password: MASTER });
+  });
 });
