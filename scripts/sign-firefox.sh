@@ -4,20 +4,16 @@
 # installiert (empirisch: ERROR_SIGNEDSTATE_REQUIRED, Nov 2026).
 #
 #   Env-Quelle:  /run/agenix/amo-sign-env  (export AMO_API_KEY=… / AMO_API_SECRET=…)
-#   Ziel:        ../nixos-configuration/packages/kdbx-keychain.xpi  (signiert)
+#   Ziel:        release/kdbx-keychain-<version>-firefox.xpi  (signiert)
 #
-# Nach erfolgreichem Signieren: im nixos-Repo `git add -N` + Rebuild — die
-# home-manager-Policy (hosts/jannis/home.nix) aktiviert sich automatisch,
-# sobald die XPI im Repo liegt.
+# Weiter geht es mit dem GitHub-Release (Rolltag `release`, Assets aus
+# release/): den Pin in nixos-configuration hosts/jannis/home.nix (URL +
+# Hash) anfassen und schalten — siehe docs/ROADMAP.md.
 #
-# Hinweis: AMO lehnt RE-Signierung derselben Version teils ab → dann Version
-# in manifest.firefox.json hochziehen und erneut ausführen.
+# Hinweis: AMO lehnt RE-SIGNierung derselben Version teils ab → zuerst die
+# Version in manifest.{chrome,firefox}.json hochziehen, dann ausführen.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-
-NIXOS_REPO="${NIXOS_REPO:-$HOME/workspace/nixos-configuration}"
-GECKO_ID="kdbx-keychain@nix-dev.link"
-OUT="$NIXOS_REPO/packages/kdbx-keychain.xpi"
 
 if [[ ! -r /run/agenix/amo-sign-env ]]; then
   echo "✗ /run/agenix/amo-sign-env fehlt — erst agenix-Secret befüllen (AMO_API_KEY/AMO_API_SECRET)." >&2
@@ -31,15 +27,20 @@ command -v web-ext >/dev/null || {
   if [[ -x node_modules/.bin/web-ext ]]; then
     PATH="$PWD/node_modules/.bin:$PATH"
   else
-    echo "web-ext fehlt — npm i -D web-ext (Workspace) oder nix-shell -p nodejs." >&2
+    echo "web-ext fehlt — npm ci im Workspace oder nix develop." >&2
     exit 1
   fi
 }
 
-# 1) Bauen (mit Build-Injection aus der Dropbox-Keychain-Env)
+VERSION="$(node -p "require('./packages/extension/manifest.firefox.json').version")"
+OUT="release/kdbx-keychain-${VERSION}-firefox.xpi"
+
+# 1) Bauen
 BUILD_TARGET=firefox scripts/build-extension.sh
 
-# 2) Signieren (unlisted = self-distribution, NICHT in AMO gelistet)
+# 2) Signieren (unlisted = self-distribution, NICHT in AMO gelistet).
+# Ausgabe bewusst ohne --verbose und in eine Logdatei: die Debug-Ausgabe
+# von web-ext kann Request-Header mit dem API-Key enthalten.
 ART="$(mktemp -d)"
 trap 'rm -rf "$ART"' EXIT
 web-ext sign \
@@ -47,13 +48,13 @@ web-ext sign \
   --artifacts-dir "$ART" \
   --channel unlisted \
   --api-key "${AMO_API_KEY:?AMO_API_KEY fehlt}" \
-  --api-secret "${AMO_API_SECRET:?AMO_API_SECRET fehlt}" \
-  --verbose
+  --api-secret "${AMO_API_SECRET:?AMO_API_SECRET fehlt}"
 
-SIGNED="$(find "$ART" -name '*.xpi' -o -name '*.zip' | head -1)"
+SIGNED="$(find "$ART" -name '*.xpi' | head -1)"
 [[ -n "$SIGNED" ]] || { echo "✗ Keine signierte XPI im Artifacts-Dir." >&2; exit 1; }
 
-mkdir -p "$(dirname "$OUT")"
+mkdir -p release
 cp "$SIGNED" "$OUT"
-echo "✓ Signiert: $OUT"
-echo "  → cd $NIXOS_REPO && git add -N packages/kdbx-keychain.xpi && nixos-rebuild switch"
+echo "✓ Signiert: $OUT ($(wc -c < "$OUT") Bytes)"
+echo "  → gh release upload release $OUT  (Rolltag \`release\`)"
+echo "  → Pin in nixos-configuration/hosts/jannis/home.nix: URL + Hash, dann switchen"

@@ -89,10 +89,11 @@ Kleine Überschneidungen sind ok (z. B. rclone-Setup parallel zu Phase 1), aber
 - **Signatur-Zwang (empirisch verifiziert, FF 160):** Firefox-Release lehnt
   unsignde XPIs per Policy ab (`ERROR_SIGNEDSTATE_REQUIRED` im about:policies-Errors-Tab).
   → `scripts/sign-firefox.sh` signiert via AMO `web-ext sign --channel unlisted`
-  (self-distribution; AMO-API-Keys in agenix `amo-sign-env`), legt die signierte
-  XPI nach `packages/kdbx-keychain.xpi` im nixos-Repo — die Policy aktiviert sich
-  beim Rebuild automatisch (pathExists-Gate). AMO-Signierung ist der einzige
-  manuelle Schritt (Account + API-Keys), danach komplett deklarativ.
+  (self-distribution; AMO-API-Keys in agenix `amo-sign-env`) und legt die
+  signierte XPI nach `release/` — von dort als Asset an den GitHub-Release mit
+  dem Rolltag `release`; `hosts/jannis/home.nix` pinnt URL + Hash (kein
+  Vendor-Blob im nixos-Repo). AMO-Signierung und Release-Upload sind die
+  einzigen manuellen Schritte (Account + API-Keys), danach deklarativ.
 - **Akzeptanz:** gleicher Feature-Stand wie Chrome, UI-Code unverändert; ⏳
   Live-Test: Unlock am echten Tresor + Autofill nach dem ersten signierten Install
 
