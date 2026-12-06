@@ -13,13 +13,11 @@
 # Hinweis: AMO lehnt RE-SIGNierung derselben Version ab → zuerst die
 # Version in manifest.{chrome,firefox}.json hochziehen, dann ausführen.
 #
-# Zeitlimit überschritten: web-ext merkt sich die Upload-UUID im Quell-
-# ordner (dist/firefox/.amo-upload-uuid). Solange die Marke liegt, ist die
-# Version bei AMO schon eingereicht — dieses Script baut dann NICHT neu
-# (der Bau würde die Marke löschen und einen Zweit-Upload auslösen), sondern
-# holt nur die signierte XPI. Also einfach erneut aufrufen. Zeitlimits für
-# den ersten Versuch: WEB_EXT_TIMEOUT_MS (Validierung),
-# WEB_EXT_APPROVAL_TIMEOUT_MS (Freigabe).
+# Zeitlimit überschritten oder Freigabe steht noch aus: einfach erneut
+# aufrufen. Das Script fragt AMO zuerst, ob es die Version schon kennt, und
+# holt dann nur die signierte XPI (scripts/amo-fetch-signed.mjs) — ein
+# erneutes Einreichen lehnt AMO ab. Zeitlimits des ersten Versuchs:
+# WEB_EXT_TIMEOUT_MS (Validierung), WEB_EXT_APPROVAL_TIMEOUT_MS (Freigabe).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -47,10 +45,9 @@ ADDON_ID="$(node -p "require('./$MANIFEST').browser_specific_settings.gecko.id")
 OUT="release/kdbx-keychain-${VERSION}-firefox.xpi"
 mkdir -p release
 
-if [[ -f "$SRC/.amo-upload-uuid" ]]; then
+if node scripts/amo-fetch-signed.mjs "$ADDON_ID" "$VERSION" --exists; then
   # Ein erneutes Einreichen lehnt AMO ab („This upload has already been
-  # submitted“) — nur die freigegebene Datei abholen. Meldet AMO 404, war
-  # der Upload noch keine Version: Marke löschen und erneut aufrufen.
+  # submitted“) — nur die (ggf. noch nicht) freigegebene Datei abholen.
   echo "→ Version $VERSION ist bei AMO bereits eingereicht: hole die signierte XPI"
   node scripts/amo-fetch-signed.mjs "$ADDON_ID" "$VERSION" "$OUT"
   rm -f "$SRC/.amo-upload-uuid"
@@ -78,6 +75,7 @@ web-ext sign \
 SIGNED="$(find "$ART" -name '*.xpi' | head -1)"
 [[ -n "$SIGNED" ]] || { echo "✗ Keine signierte XPI im Artifacts-Dir." >&2; exit 1; }
 
+# Marke wegräumen, damit der nächste Release nicht als Fortsetzung gilt.
 rm -f "$SRC/.amo-upload-uuid"
 cp "$SIGNED" "$OUT"
 echo "✓ Signiert: $OUT ($(wc -c < "$OUT") Bytes)"
